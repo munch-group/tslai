@@ -202,7 +202,7 @@ def test_tsinfer_date_calibrates_times_and_enables_dating(tmp_path):
 def test_singer_preserves_individual_and_haplotype_indexing(tmp_path):
     A, B, n = _diploid_two_pop_vcf(str(tmp_path / "d.vcf"))
     g = io.singer(str(tmp_path / "d.vcf"), _Ne=1000, _m=1.25e-8, _r=1e-8,
-                  ts=3, mcmc_step=2, mcmc_burnin=2, _seed=7)
+                  ts=3, mcmc_step=2, mcmc_burnin=2, _seed=7, polegon=False)   # isolate SINGER
     _assert_indexing_persists(g[-1] if isinstance(g, list) else g, A, B, n)
 
 

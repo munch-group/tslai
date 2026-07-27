@@ -1,0 +1,7 @@
+===== E3 attribution: of SINGER's excess mis-paint (fix-mass), what is STRUCTURE? (95% t-CI) =====
+cell                          STRUCTURE (build target)    deep-pull    diffuse
+moderate Fst.33, age 0.30                 0.48 ±0.06          0.26       0.26
+archaic Fst.71, age 2.00                  0.45 ±0.07          0.41       0.15
+
+STRUCTURE = the demographically-impossible (below-split, wrong-ancestry) share a structured
+prior could fix; deep-pull + diffuse = SMC / MCMC / non-identifiability the build does NOT touch.

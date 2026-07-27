@@ -23,7 +23,6 @@ from __future__ import annotations
 import numpy as np
 
 from ..em import fit, build_emissions
-from ..model import make_generator_2state
 from ..output import posterior_table, Segment
 
 __all__ = ["bp_smooth", "bp_smooth_track", "bp_paint"]
@@ -123,7 +122,9 @@ def bp_paint(ts, labels, queries, K=2, *, epsilon=1e-2, max_iter=6, Q0=None,
     max_iter : int, optional
         Maximum EM iterations (default 6).
     Q0 : numpy.ndarray, optional
-        Initial generator; defaults to ``make_generator_2state(1e-3, 1e-3)``.
+        Initial generator. Default ``None`` auto-scales a symmetric start to the tree-sequence
+        time axis so ``Q · t`` begins at O(1); a *fixed* rate saturates the CTMC on a deep
+        genealogy and washes the painting toward ``pi`` (CLAUDE.md §6).
     soft_refs : iterable[int], optional
         Reference sample ids whose label credibility ``w`` is learned (the rest are
         hard-clamped anchors).
@@ -146,7 +147,8 @@ def bp_paint(ts, labels, queries, K=2, *, epsilon=1e-2, max_iter=6, Q0=None,
     """
     if n_sweeps != 1:
         raise NotImplementedError("only the single-pass (n_sweeps=1) EP smoother is implemented")
-    Q0 = Q0 if Q0 is not None else make_generator_2state(1e-3, 1e-3)
+    # Q0=None => fit auto-scales Q to the node-age axis (CLAUDE.md §6: a fixed
+    # rate saturates on deep genealogies and washes the painting to pi).
     res = fit(ts, labels, K=K, Q0=Q0, max_iter=max_iter, soft_refs=soft_refs,
               estimate_pi=estimate_pi)
     emissions = build_emissions(ts, labels, res.w, res.pi)

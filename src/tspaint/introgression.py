@@ -27,7 +27,6 @@ import tskit
 from .pruning import prune_tree
 from .output import INFORMATIVE, MISSING_INFO, loo_posterior_table, DEFAULT_QC_DEADBAND
 from .em import fit, build_emissions
-from .model import make_generator_symmetric
 
 __all__ = ["ForeignnessSegment", "foreignness_track", "ReferenceQC", "reference_qc",
            "foreign_tracts"]
@@ -518,7 +517,8 @@ def reference_qc(ts, labels, *, anchors=None, refine=True, anchor_frac=0.5, K=2,
     ref_ts = members[0]
     labels = resolve_labels(ref_ts, labels)      # keys may be sample-ID strings or node indices
     refs = list(labels)
-    Q0 = Q0 if Q0 is not None else make_generator_symmetric(K, 1e-3)
+    # Q0=None => fit auto-scales Q to the node-age axis (CLAUDE.md §6: a fixed rate
+    # saturates on deep genealogies and washes the painting to pi).
     # One theta fit pooled across the ensemble (the M-step is scale-invariant, so summing sufficient
     # statistics over members == averaging; CLAUDE.md §7.4). A single tree sequence is the 1-member case.
     fit_ts = members if len(members) > 1 else members[0]

@@ -15,9 +15,11 @@ import os
 import shutil
 import subprocess
 
-from .io_singer import singer_binary_path, singer_install_dir, repo_root
+from .io_singer import (singer_binary_path, singer_install_dir, repo_root,
+                        polegon_binary_path, polegon_install_dir)
 
 __all__ = ["install_singer", "SINGER_REPO", "SINGER_COMMIT",
+           "install_polegon", "POLEGON_REPO", "POLEGON_COMMIT",
            "install_argweaver", "ARGWEAVER_REPO", "ARGWEAVER_COMMIT",
            "install_relate", "RELATE_REPO", "RELATE_COMMIT",
            "RELATE_LIB_REPO", "RELATE_LIB_COMMIT"]
@@ -72,6 +74,14 @@ SINGER_REPO = os.environ.get("TSPAINT_SINGER_REPO", "https://github.com/munch-gr
 SINGER_COMMIT = os.environ.get(
     "TSPAINT_SINGER_COMMIT", "2316f5932acb19eb49773e1f8cd19500df88ec37")  # fork fix branch
 
+#: POLEGON (YunDeng98/POLEGON) — the default node-age recalibration post-processing of SINGER output
+#: (CLAUDE.md §6, §7.4). Built from source like SINGER: a single C++17 glob (``$CXX -std=c++17 -O3
+#: POLEGON/POLEGON/*.cpp``, no external libs — it reads/writes plain-text tables, so no tskit C API).
+#: Override the source via $TSPAINT_POLEGON_REPO / _COMMIT.
+POLEGON_REPO = os.environ.get("TSPAINT_POLEGON_REPO", "https://github.com/YunDeng98/POLEGON")
+POLEGON_COMMIT = os.environ.get(
+    "TSPAINT_POLEGON_COMMIT", "0c088b339a0636edde1cf569f0d7c4eea6a07af5")
+
 _PIXI = os.environ.get("TSPAINT_PIXI", "pixi")
 
 
@@ -88,6 +98,13 @@ def _relate_env_recipe():
     """The tracked pixi CMake toolchain recipe dropped into the Relate / relate_lib clones
     (``external/envs/relate/pixi.toml``). Resolved via :func:`tspaint.io_singer.repo_root`."""
     return os.path.join(repo_root(), "external", "envs", "relate", "pixi.toml")
+
+
+def _polegon_env_recipe():
+    """The tracked pixi toolchain recipe dropped into the POLEGON clone
+    (``external/envs/POLEGON/pixi.toml``; our glue, not upstream). Resolved via
+    :func:`tspaint.io_singer.repo_root`."""
+    return os.path.join(repo_root(), "external", "envs", "POLEGON", "pixi.toml")
 
 
 def _run(cmd, *, cwd=None, log):
@@ -169,6 +186,82 @@ def install_singer(*, commit=None, force=False, tools_dir=None, log=print):
         raise RuntimeError("built binary did not behave like singer:\n"
                            f"{(chk.stderr or chk.stdout)[-500:]}")
     log(f"singer built: {binary}")
+    return binary
+
+
+def install_polegon(*, commit=None, force=False, tools_dir=None, log=print):
+    """Clone + build POLEGON where tspaint finds it; return the ``polegon`` binary path.
+
+    POLEGON (Deng, 2025) is tspaint's default node-age recalibration of SINGER output
+    (:func:`tspaint.io.singer`, ``polegon=True``). It builds exactly like SINGER — one C++17 glob
+    over ``POLEGON/POLEGON/*.cpp`` with a pixi-provided compiler (reproducible, no system toolchain),
+    linked dynamically with an rpath into the env (works on ``linux-64`` and ``osx-arm64``; upstream's
+    ``-static`` is dropped — Apple's linker rejects it and it is unnecessary for local use).
+
+    Parameters
+    ----------
+    commit : str, optional
+        POLEGON commit to pin (default :data:`POLEGON_COMMIT`).
+    force : bool, optional
+        Rebuild even if the binary already exists.
+    tools_dir : str, optional
+        Override the clone root (default: ``$TSPAINT_TOOLS_DIR`` or ``<repo>/external``).
+    log : callable, optional
+        Progress sink (default ``print``).
+
+    Returns
+    -------
+    str
+        Path to the built ``polegon`` binary (:func:`tspaint.io_singer.polegon_binary_path`).
+    """
+    commit = commit or POLEGON_COMMIT
+    target = polegon_install_dir() if tools_dir is None else os.path.join(tools_dir, "POLEGON")
+    binary = (polegon_binary_path() if tools_dir is None
+              else os.path.join(target, "POLEGON", "POLEGON", "polegon"))
+    if os.path.exists(binary) and not force:
+        log(f"polegon already built: {binary} (use --force to rebuild)")
+        return binary
+
+    recipe = _polegon_env_recipe()
+    if not os.path.exists(recipe):
+        raise FileNotFoundError(f"POLEGON pixi toolchain recipe not found: {recipe}")
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+
+    # 1) partial + sparse clone of just the source (the repo also commits prebuilt release binaries
+    #    under releases/ that we don't need).
+    if not os.path.isdir(os.path.join(target, ".git")):
+        log(f"cloning POLEGON @ {commit[:10]} -> {target}")
+        _run(["git", "clone", "--filter=blob:none", "--no-checkout", POLEGON_REPO, target], log=log)
+        _run(["git", "-C", target, "sparse-checkout", "init", "--cone"], log=log)
+    else:
+        _run(["git", "-C", target, "remote", "set-url", "origin", POLEGON_REPO], log=log)
+    _run(["git", "-C", target, "sparse-checkout", "set", "POLEGON"], log=log)
+    _run(["git", "-C", target, "fetch", "--filter=blob:none", "origin", commit], log=log)
+    _run(["git", "-C", target, "checkout", commit], log=log)
+
+    # 2) drop in the toolchain recipe (our glue; not upstream) and solve the env.
+    shutil.copyfile(recipe, os.path.join(target, "pixi.toml"))
+    log("solving build env (pixi install)")
+    _run([_PIXI, "install", "--manifest-path", target], log=log)
+
+    # 3) compile: one C++17 glob (only main.cpp defines main()), dynamic-linked with an rpath into
+    #    the env. Run via bash so the *.cpp glob and $CXX/$CONDA_PREFIX expand.
+    compile_cmd = ("$CXX -std=c++17 -O3 -g POLEGON/POLEGON/*.cpp "
+                   "-o POLEGON/POLEGON/polegon -Wl,-rpath,$CONDA_PREFIX/lib")
+    log("compiling polegon")
+    _run([_PIXI, "run", "--manifest-path", target, "bash", "-c", compile_cmd], cwd=target, log=log)
+
+    # 4) verify: the binary exists, is executable, and behaves like polegon (an unknown flag ->
+    #    "Unknown flag" on stderr and a non-zero exit).
+    if not os.path.exists(binary):
+        raise RuntimeError(f"compile reported success but {binary} is missing")
+    os.chmod(binary, 0o755)
+    chk = subprocess.run([binary, "-badflag"], capture_output=True, text=True,
+                         stdin=subprocess.DEVNULL)
+    if "unknown flag" not in (chk.stdout + chk.stderr).lower():
+        raise RuntimeError("built binary did not behave like polegon:\n"
+                           f"{(chk.stderr or chk.stdout)[-500:]}")
+    log(f"polegon built: {binary}")
     return binary
 
 

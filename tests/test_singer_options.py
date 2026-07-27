@@ -151,7 +151,8 @@ def test_singer_ts_count_live():
                              n_query=3, n_reference=3, sequence_length=4e4,
                              recombination_rate=1e-8, random_seed=7).ts,
                              rate=1.2e-8, random_seed=7)
-    single = io.singer(ts_in, _Ne=1000, _m=1.2e-8, ts=1, _seed=7)
+    single = io.singer(ts_in, _Ne=1000, _m=1.2e-8, ts=1, _seed=7, polegon=False)
     assert single.num_samples == ts_in.num_samples                    # ts=1 -> a single tree sequence
-    ens = io.singer(ts_in, _Ne=1000, _m=1.2e-8, ts=3, mcmc_step=2, mcmc_burnin=4, _seed=7)
+    ens = io.singer(ts_in, _Ne=1000, _m=1.2e-8, ts=3, mcmc_step=2, mcmc_burnin=4, _seed=7,
+                    polegon=False)                                    # isolate SINGER sampling counts
     assert isinstance(ens, list) and len(ens) == 3

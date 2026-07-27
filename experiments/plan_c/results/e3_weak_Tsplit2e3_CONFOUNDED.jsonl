@@ -1,0 +1,9 @@
+{"T_admix": 300.0, "seed": 1, "sites": 243, "M": 8, "singer_acc": 0.867875, "true_acc": 0.902875, "gap": 0.035, "frac_fixable": 0.40397350993377484, "frac_signal_lost": 0.5960264900662252}
+{"T_admix": 300.0, "seed": 2, "sites": 272, "M": 8, "singer_acc": 0.824875, "true_acc": 0.86325, "gap": 0.038375, "frac_fixable": 0.44682369735902927, "frac_signal_lost": 0.5531763026409707}
+{"T_admix": 300.0, "seed": 3, "sites": 256, "M": 8, "singer_acc": 0.6976249999999999, "true_acc": 0.780875, "gap": 0.08325, "frac_fixable": 0.34601074824307565, "frac_signal_lost": 0.6539892517569244}
+{"T_admix": 700.0, "seed": 1, "sites": 243, "M": 8, "singer_acc": 0.715875, "true_acc": 0.7295, "gap": 0.013625, "frac_fixable": 0.43070831500219975, "frac_signal_lost": 0.5692916849978003}
+{"T_admix": 700.0, "seed": 2, "sites": 264, "M": 8, "singer_acc": 0.803125, "true_acc": 0.779875, "gap": -0.02325, "frac_fixable": 0.24126984126984127, "frac_signal_lost": 0.7587301587301587}
+{"T_admix": 700.0, "seed": 3, "sites": 240, "M": 8, "singer_acc": 0.721, "true_acc": 0.818375, "gap": 0.097375, "frac_fixable": 0.4368279569892473, "frac_signal_lost": 0.5631720430107527}
+{"T_admix": 1500.0, "seed": 1, "sites": 237, "M": 8, "singer_acc": 0.5555, "true_acc": 0.618625, "gap": 0.063125, "frac_fixable": 0.33942632170978626, "frac_signal_lost": 0.6605736782902137}
+{"T_admix": 1500.0, "seed": 2, "sites": 275, "M": 8, "singer_acc": 0.565125, "true_acc": 0.5506249999999999, "gap": -0.0145, "frac_fixable": 0.20465651049152056, "frac_signal_lost": 0.7953434895084794}
+{"T_admix": 1500.0, "seed": 3, "sites": 297, "M": 8, "singer_acc": 0.495625, "true_acc": 0.5640000000000001, "gap": 0.068375, "frac_fixable": 0.2897149938042131, "frac_signal_lost": 0.7102850061957868}

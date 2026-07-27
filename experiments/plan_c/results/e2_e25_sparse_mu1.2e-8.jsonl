@@ -1,0 +1,12 @@
+{"T_split": 10000.0, "seed": 1, "sites": 400, "M": 8, "true_pull": 0.036494, "singer_pull": 0.055855, "oversort_pull": 0.019311250000000002, "arrest_pull": 0.020898125}
+{"T_split": 10000.0, "seed": 2, "sites": 526, "M": 8, "true_pull": 0.03735824999999998, "singer_pull": 0.0485575, "oversort_pull": 0.014803750000000001, "arrest_pull": 0.02191125}
+{"T_split": 10000.0, "seed": 3, "sites": 529, "M": 8, "true_pull": 0.047601, "singer_pull": 0.07439124999999999, "oversort_pull": 0.028408125, "arrest_pull": 0.029649375}
+{"T_split": 10000.0, "seed": 4, "sites": 490, "M": 8, "true_pull": 0.03458599999999999, "singer_pull": 0.06485125, "oversort_pull": 0.025465625, "arrest_pull": 0.02637625}
+{"T_split": 10000.0, "seed": 5, "sites": 479, "M": 8, "true_pull": 0.04721, "singer_pull": 0.08552875, "oversort_pull": 0.027575000000000002, "arrest_pull": 0.03468}
+{"T_split": 10000.0, "seed": 6, "sites": 523, "M": 8, "true_pull": 0.027863, "singer_pull": 0.0479375, "oversort_pull": 0.020999999999999998, "arrest_pull": 0.02392375}
+{"T_split": 20000.0, "seed": 1, "sites": 540, "M": 8, "true_pull": 0.015293750000000002, "singer_pull": 0.024946875, "oversort_pull": 0.009609375, "arrest_pull": 0.0106225}
+{"T_split": 20000.0, "seed": 2, "sites": 535, "M": 8, "true_pull": 0.01808275, "singer_pull": 0.035471249999999996, "oversort_pull": 0.007922499999999999, "arrest_pull": 0.009739375}
+{"T_split": 20000.0, "seed": 3, "sites": 579, "M": 8, "true_pull": 0.012222000000000005, "singer_pull": 0.0328325, "oversort_pull": 0.007911875, "arrest_pull": 0.009986875}
+{"T_split": 20000.0, "seed": 4, "sites": 618, "M": 8, "true_pull": 0.012258750000000002, "singer_pull": 0.029995624999999998, "oversort_pull": 0.00866125, "arrest_pull": 0.01009375}
+{"T_split": 20000.0, "seed": 5, "sites": 576, "M": 8, "true_pull": 0.018834, "singer_pull": 0.032444375, "oversort_pull": 0.007909375, "arrest_pull": 0.011361875}
+{"T_split": 20000.0, "seed": 6, "sites": 606, "M": 8, "true_pull": 0.00858, "singer_pull": 0.022975, "oversort_pull": 0.00681875, "arrest_pull": 0.00835875}

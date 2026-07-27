@@ -1,0 +1,6 @@
+{"T_split": 10000.0, "seed": 1, "sites": 4103, "M": 6, "true_pull": 0.036494, "singer_pull": 0.033232500000000005, "oversort_pull": 0.027495833333333334, "arrest_pull": 0.03015666666666667}
+{"T_split": 10000.0, "seed": 2, "sites": 4930, "M": 6, "true_pull": 0.03735824999999998, "singer_pull": 0.037303333333333334, "oversort_pull": 0.020018333333333332, "arrest_pull": 0.028499166666666662}
+{"T_split": 10000.0, "seed": 3, "sites": 5328, "M": 6, "true_pull": 0.047601, "singer_pull": 0.04949833333333333, "oversort_pull": 0.029589999999999995, "arrest_pull": 0.0349925}
+{"T_split": 20000.0, "seed": 1, "sites": 5468, "M": 6, "true_pull": 0.015293750000000002, "singer_pull": 0.015082499999999999, "oversort_pull": 0.009990833333333332, "arrest_pull": 0.0128725}
+{"T_split": 20000.0, "seed": 2, "sites": 5329, "M": 6, "true_pull": 0.01808275, "singer_pull": 0.020660833333333333, "oversort_pull": 0.012730833333333332, "arrest_pull": 0.017911666666666666}
+{"T_split": 20000.0, "seed": 3, "sites": 5885, "M": 6, "true_pull": 0.012222000000000005, "singer_pull": 0.015525833333333334, "oversort_pull": 0.010304166666666668, "arrest_pull": 0.012840833333333334}

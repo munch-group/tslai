@@ -14,7 +14,6 @@ import numpy as np
 from .sim import (simulate_admixture, admixture_demography, simulate_admixture_impure_refs,
                   local_ancestry_truth, SOURCE_A, SOURCE_B, ADMIXED, REF_A_IMPURE, REF_B_IMPURE)
 from .em import fit, build_emissions
-from .model import make_generator_2state
 from .output import posterior_table, loo_posterior_table, hard_segments, MISSING_INFO, DEFAULT_DEADBAND
 from .ensemble import merge_posterior_tables
 from .validate import (map_truth, per_base_accuracy, balanced_accuracy,
@@ -25,7 +24,8 @@ from .validate import (map_truth, per_base_accuracy, balanced_accuracy,
 __all__ = ["admixture_experiment", "flicker_vs_true_boundaries", "age_sweep",
            "scaling_sweep", "arg_ensemble_experiment", "singer_ensemble_experiment",
            "fragmentation_experiment", "impure_reference_experiment",
-           "impure_reference_sweep", "archaic_detection_experiment"]
+           "impure_reference_sweep", "archaic_detection_experiment",
+           "polegon_lift_experiment", "polegon_frontend_comparison"]
 
 
 def admixture_experiment(T_admix=30.0, n_admix=6, n_ref=8, sequence_length=2e5,
@@ -104,7 +104,7 @@ def admixture_experiment(T_admix=30.0, n_admix=6, n_ref=8, sequence_length=2e5,
 
     t0 = clk()
     res = fit(work_ts, labels, K=2,
-              Q0=Q0 if Q0 is not None else make_generator_2state(1e-3, 1e-3),
+              Q0=Q0,          # None => fit auto-scales to the node-age axis (§6)
               max_iter=max_iter)
     t_fit = clk() - t0
 
@@ -393,7 +393,9 @@ def arg_ensemble_experiment(M=8, T_admix=300.0, n_admix=20, n_ref=20,
                                                   random_seed=seed + 1 + m))
                 for m in range(M)]
 
-    Q0 = Q0 if Q0 is not None else make_generator_2state(1e-3, 1e-3)
+    # Q0=None => fit auto-scales Q to the node-age axis (CLAUDE.md §6: a fixed
+
+    # rate saturates on deep genealogies and washes the painting to pi).
     res = fit(ensemble, [labels] * M, K=2, Q0=Q0, max_iter=max_iter)   # theta pooled
 
     tables, single_bal = [], []
@@ -483,11 +485,16 @@ def singer_ensemble_experiment(T_admix=300.0, n_admix=12, n_ref=12, sequence_len
 
     tsm = msprime.sim_mutations(ts, rate=mutation_rate, random_seed=seed,
                                 model=msprime.BinaryMutationModel())
+    # polegon=False: this experiment measures SINGER's own ARG-ensemble accuracy; the POLEGON
+    # node-age-recalibration lift is a separate (outstanding) measurement, so keep SINGER isolated.
     ensemble = singer(tsm, _Ne=Ne, _m=mutation_rate,
                                      _r=recombination_rate, ts=n_singer - burn_in,
-                                     mcmc_step=thin, mcmc_burnin=burn_in * thin, _seed=singer_seed)
+                                     mcmc_step=thin, mcmc_burnin=burn_in * thin, _seed=singer_seed,
+                                     polegon=False)
 
-    Q0 = Q0 if Q0 is not None else make_generator_2state(1e-3, 1e-3)
+    # Q0=None => fit auto-scales Q to the node-age axis (CLAUDE.md §6: a fixed
+
+    # rate saturates on deep genealogies and washes the painting to pi).
     res = fit(ensemble, [labels] * len(ensemble), K=2, Q0=Q0, max_iter=max_iter)
     tables, single_bal = [], []
     for g in ensemble:
@@ -516,6 +523,224 @@ def singer_ensemble_experiment(T_admix=300.0, n_admix=12, n_ref=12, sequence_len
         "true_balanced": true_bal,
         "merged_tracks": merged, "truth_states": truth_states, "queries": queries,
     }
+
+
+def _pairwise_tmrca(g):
+    """Span-normalised mean pairwise TMRCA of ``g`` (branch-mode diversity / 2).
+
+    ``diversity(mode="branch")`` is the mean over sample pairs of the total branch length between
+    them = ``2 * E[T_mrca]`` for present-day samples, span-normalised so it is comparable across
+    tree sequences of slightly different length (SINGER's seqlen = max variant position). This is the
+    POLEGON paper's headline node-age statistic (pairwise TMRCA / local diversity, Fig. 3A/C)."""
+    return float(g.diversity(mode="branch")) / 2.0
+
+
+def _score_painting(ensemble, labels, queries, truth_states, Q0, max_iter, estimate_pi=True):
+    """Fit θ pooled over ``ensemble``, paint each member, merge, and score vs truth.
+
+    Returns ``(single_balanced_mean, merged_balanced, merged_confidence, ece, merged_tracks)`` where
+    ``ece`` is the span-weighted expected calibration error of ``P(state 0)`` (0 = perfectly
+    calibrated). ``estimate_pi`` defaults to ``True`` (fit's own default) so existing callers are
+    unchanged; pass ``False`` to hold π fixed, the recommended production default (§6, api.paint)."""
+    res = fit(ensemble, [labels] * len(ensemble), K=2, Q0=Q0, max_iter=max_iter,
+              estimate_pi=estimate_pi)
+    tables, single_bal = [], []
+    for g in ensemble:
+        em = build_emissions(g, labels, res.w, res.pi)
+        tab = posterior_table(g, res.Q, res.pi, em, focal=queries)
+        tables.append(tab)
+        single_bal.append(balanced_accuracy(tab, truth_states, samples=queries))
+    merged = merge_posterior_tables(tables, samples=queries)
+    rel = reliability_curve(merged, truth_states, state=0)
+    w = rel["weight"]
+    ece = float(np.sum(w * np.abs(rel["pred"] - rel["emp"])) / np.sum(w)) if w.size else float("nan")
+    return (float(np.mean(single_bal)), balanced_accuracy(merged, truth_states, samples=queries),
+            mean_confidence(merged, samples=queries), ece, merged)
+
+
+def polegon_lift_experiment(T_admix=300.0, n_admix=10, n_ref=10, sequence_length=1e5,
+                            recombination_rate=1e-8, Ne=1000, T_split=5000.0, f_A=0.5,
+                            mutation_rate=2.5e-7, seed=1, max_iter=6, n_singer=10,
+                            thin=8, burn_in=4, singer_seed=42,
+                            polegon_samples=100, polegon_thin=10, polegon_scaling=5, Q0=None):
+    """Measure POLEGON's node-age-recalibration lift on SINGER painting + node ages vs truth (§6, §7.4).
+
+    Controlled A/B: run SINGER **once** (``polegon=False``) for the posterior ARG ensemble, then apply
+    POLEGON to each member (:func:`tspaint.io.polegon`) so the two conditions share **identical
+    topologies** and differ only in node ages. Score both against simulated local-ancestry truth:
+
+    * **painting** — merged balanced accuracy, mean confidence, and expected calibration error (ECE);
+    * **node ages** — span-normalised mean pairwise TMRCA vs the true ARG (the paper's headline stat).
+
+    Requires the SINGER **and** POLEGON binaries (``tspaint install singer`` / ``... polegon``).
+
+    Returns
+    -------
+    dict
+        ``M``, ``n_sites``, ``true_tmrca``, and, for each of ``base`` / ``polegon``: ``*_single``,
+        ``*_merged``, ``*_conf``, ``*_ece``, ``*_tmrca`` (per-member mean pairwise TMRCA) and
+        ``*_tmrca_relerr`` (|mean member TMRCA − truth| / truth); plus ``true_merged`` (the
+        true-ARG painting ceiling).
+    """
+    import msprime
+    from .io_singer import singer, polegon
+
+    ts = simulate_admixture(admixture_demography(Ne=Ne, T_admix=T_admix, T_split=T_split, f_A=f_A),
+                            n_query=n_admix, n_reference=n_ref, sequence_length=sequence_length,
+                            recombination_rate=recombination_rate, random_seed=seed).ts
+    node_pop = ts.tables.nodes.population
+    names = {p: ts.population(p).metadata.get("name", str(p)) for p in range(ts.num_populations)}
+    A_id = next(p for p, n in names.items() if n == SOURCE_A)
+    B_id = next(p for p, n in names.items() if n == SOURCE_B)
+    admix_id = next(p for p, n in names.items() if n == ADMIXED)
+    state_of_pop = {A_id: 0, B_id: 1}
+    labels = {int(s): state_of_pop[node_pop[s]]
+              for s in ts.samples() if node_pop[s] in (A_id, B_id)}
+    queries = [int(s) for s in ts.samples() if node_pop[s] == admix_id]
+    truth, _ = local_ancestry_truth(ts)
+    truth_states = map_truth({q: truth[q] for q in queries}, state_of_pop)
+
+    tsm = msprime.sim_mutations(ts, rate=mutation_rate, random_seed=seed,
+                                model=msprime.BinaryMutationModel())
+    base = singer(tsm, _Ne=Ne, _m=mutation_rate, _r=recombination_rate, ts=n_singer - burn_in,
+                  mcmc_step=thin, mcmc_burnin=burn_in * thin, _seed=singer_seed, polegon=False)
+    base = base if isinstance(base, list) else [base]
+    # same topologies, POLEGON-recalibrated node ages (the isolated A/B)
+    recal = [polegon(g, mutation_rate=mutation_rate, num_samples=polegon_samples,
+                     thin=polegon_thin, scaling_rep=polegon_scaling) for g in base]
+
+    # Q0=None => fit auto-scales Q to the node-age axis (CLAUDE.md §6: a fixed
+
+    # rate saturates on deep genealogies and washes the painting to pi).
+    b_single, b_merged, b_conf, b_ece, _ = _score_painting(base, labels, queries, truth_states, Q0, max_iter)
+    p_single, p_merged, p_conf, p_ece, _ = _score_painting(recal, labels, queries, truth_states, Q0, max_iter)
+    _, t_merged, _, _, _ = _score_painting([ts], labels, queries, truth_states, Q0, max_iter)
+
+    true_tmrca = _pairwise_tmrca(ts)
+    b_tmrca = [_pairwise_tmrca(g) for g in base]
+    p_tmrca = [_pairwise_tmrca(g) for g in recal]
+    relerr = lambda xs: abs(float(np.mean(xs)) - true_tmrca) / true_tmrca
+
+    return {
+        "M": len(base), "n_sites": int(tsm.num_sites), "true_tmrca": true_tmrca,
+        "true_merged": t_merged,
+        "base_single": b_single, "base_merged": b_merged, "base_conf": b_conf, "base_ece": b_ece,
+        "base_tmrca": float(np.mean(b_tmrca)), "base_tmrca_relerr": relerr(b_tmrca),
+        "polegon_single": p_single, "polegon_merged": p_merged, "polegon_conf": p_conf,
+        "polegon_ece": p_ece, "polegon_tmrca": float(np.mean(p_tmrca)),
+        "polegon_tmrca_relerr": relerr(p_tmrca),
+    }
+
+
+def _admixture_truth_setup(*, T_admix, n_admix, n_ref, sequence_length, recombination_rate,
+                           Ne, T_split, f_A, mutation_rate, seed):
+    """Simulate an admixture model; return ``(ts, tsm, labels, queries, truth_states)`` (as the
+    :func:`polegon_lift_experiment` setup)."""
+    import msprime
+    ts = simulate_admixture(admixture_demography(Ne=Ne, T_admix=T_admix, T_split=T_split, f_A=f_A),
+                            n_query=n_admix, n_reference=n_ref, sequence_length=sequence_length,
+                            recombination_rate=recombination_rate, random_seed=seed).ts
+    node_pop = ts.tables.nodes.population
+    names = {p: ts.population(p).metadata.get("name", str(p)) for p in range(ts.num_populations)}
+    A_id = next(p for p, n in names.items() if n == SOURCE_A)
+    B_id = next(p for p, n in names.items() if n == SOURCE_B)
+    admix_id = next(p for p, n in names.items() if n == ADMIXED)
+    state_of_pop = {A_id: 0, B_id: 1}
+    labels = {int(s): state_of_pop[node_pop[s]]
+              for s in ts.samples() if node_pop[s] in (A_id, B_id)}
+    queries = [int(s) for s in ts.samples() if node_pop[s] == admix_id]
+    truth, _ = local_ancestry_truth(ts)
+    truth_states = map_truth({q: truth[q] for q in queries}, state_of_pop)
+    tsm = msprime.sim_mutations(ts, rate=mutation_rate, random_seed=seed,
+                                model=msprime.BinaryMutationModel())
+    return ts, tsm, labels, queries, truth_states
+
+
+def polegon_frontend_comparison(T_admix=300.0, n_admix=10, n_ref=10, sequence_length=1e5,
+                                recombination_rate=1e-8, Ne=1000, T_split=5000.0, f_A=0.5,
+                                mutation_rate=2.5e-7, seed=1, max_iter=6, n_singer=44,
+                                thin=50, burn_in=4, singer_seed=42,
+                                polegon_samples=100, polegon_thin=10, polegon_scaling=5, Q0=None,
+                                include_argweaver=False, n_argweaver=None, argweaver_ntimes=20,
+                                argweaver_maxtime=200000.0, argweaver_seed=42,
+                                argweaver_thin=None, argweaver_burn_in=None):
+    """SINGER±POLEGON vs tsinfer(±POLEGON) [vs ARGweaver] on the SAME model — painting + node ages vs truth.
+
+    Front-end / calibrator arms scored against local-ancestry truth on one simulated model:
+
+    * ``singer`` — a SINGER posterior ensemble (``thin`` iters apart — set ``thin`` large enough that
+      the members are decorrelated), painted as-is;
+    * ``singer_polegon`` — the same ensemble with POLEGON-recalibrated node ages (shared topologies);
+    * ``tsinfer_tsdate`` — a single tsinfer ARG dated with tsdate (:func:`tspaint.io.tsinfer`
+      ``date=True``);
+    * ``tsinfer_polegon`` — that same tsinfer topology re-calibrated with POLEGON instead of tsdate;
+    * ``argweaver`` — a third posterior-ARG sampler (:func:`tspaint.io.argweaver`), **base only**:
+      ARGweaver's ``.smc`` samples carry *trees, no mapped mutations*, and POLEGON needs mutations, so
+      there is no ``argweaver_polegon`` arm (painting + node ages come from branch lengths alone).
+      Included only when ``include_argweaver=True`` (needs the ``arg-sample`` binary); ARGweaver is the
+      slowest sampler, so it dominates runtime.
+
+    Painting uses ``estimate_pi=False`` (the recommended production default, §6) across all arms.
+    Requires the SINGER + POLEGON binaries and tsdate (+ ARGweaver if requested). Returns per-arm
+    ``*_merged`` (balanced accuracy), ``*_conf``, ``*_ece`` and ``*_tmrca_relerr`` (|mean pairwise
+    TMRCA − truth| / truth), plus ``M_singer``, ``n_sites`` and ``true_tmrca``. A failing arm records
+    ``nan`` and an ``*_error`` string rather than aborting the run.
+    """
+    from .io_singer import singer, polegon
+    from .io_tsinfer import tsinfer as _tsinfer
+
+    ts, tsm, labels, queries, truth_states = _admixture_truth_setup(
+        T_admix=T_admix, n_admix=n_admix, n_ref=n_ref, sequence_length=sequence_length,
+        recombination_rate=recombination_rate, Ne=Ne, T_split=T_split, f_A=f_A,
+        mutation_rate=mutation_rate, seed=seed)
+    # Q0=None => fit auto-scales Q to the node-age axis (CLAUDE.md §6: a fixed
+    # rate saturates on deep genealogies and washes the painting to pi).
+    true_tmrca = _pairwise_tmrca(ts)
+    relerr = lambda xs: abs(float(np.mean(np.atleast_1d(xs))) - true_tmrca) / true_tmrca
+
+    def _pol(g):
+        return polegon(g, mutation_rate=mutation_rate, num_samples=polegon_samples,
+                       thin=polegon_thin, scaling_rep=polegon_scaling)
+
+    # SINGER ensemble (decorrelated by `thin`), then POLEGON per member (shared topologies).
+    base = singer(tsm, _Ne=Ne, _m=mutation_rate, _r=recombination_rate, ts=n_singer - burn_in,
+                  mcmc_step=thin, mcmc_burnin=burn_in * thin, _seed=singer_seed, polegon=False)
+    base = base if isinstance(base, list) else [base]
+
+    out = {"M_singer": len(base), "n_sites": int(tsm.num_sites), "true_tmrca": true_tmrca}
+
+    def add_arm(name, build):
+        try:
+            ens = build()
+            out[f"{name}_M"] = len(ens)                            # realised members (ARGweaver culls cyclic)
+            s_single, s_merged, s_conf, s_ece, _ = _score_painting(
+                ens, labels, queries, truth_states, Q0, max_iter, estimate_pi=False)
+            out[f"{name}_merged"] = s_merged
+            out[f"{name}_conf"] = s_conf
+            out[f"{name}_ece"] = s_ece
+            out[f"{name}_tmrca_relerr"] = relerr([_pairwise_tmrca(g) for g in ens])
+        except Exception as e:                                     # keep other arms alive
+            for k in ("merged", "conf", "ece", "tmrca_relerr"):
+                out[f"{name}_{k}"] = float("nan")
+            out[f"{name}_error"] = str(e)[:200]
+
+    add_arm("singer", lambda: base)
+    add_arm("singer_polegon", lambda: [_pol(g) for g in base])
+    add_arm("tsinfer_tsdate", lambda: [_tsinfer(tsm, date=True, mutation_rate=mutation_rate)])
+    add_arm("tsinfer_polegon", lambda: [_pol(_tsinfer(tsm, date=True, mutation_rate=mutation_rate))])
+    if include_argweaver:
+        from .io_argweaver import argweaver
+        na = n_argweaver or n_singer
+        at = argweaver_thin or thin                              # ARGweaver is slow; allow leaner thin
+        ab = burn_in if argweaver_burn_in is None else argweaver_burn_in
+
+        def _aw():
+            e = argweaver(tsm, _N=Ne, _m=mutation_rate, _r=recombination_rate, ts=na - ab,
+                          mcmc_step=at, mcmc_burnin=ab * at, _ntimes=argweaver_ntimes,
+                          _maxtime=argweaver_maxtime, _seed=argweaver_seed, skip_unreadable=True)
+            return e if isinstance(e, list) else [e]
+        add_arm("argweaver", _aw)
+    return out
 
 
 def flicker_vs_true_boundaries(tracks, truth_states, sample, state=0, eps=0.0):
@@ -741,7 +966,9 @@ def impure_reference_experiment(*, T_admix=300.0, n_admix=10, n_pure=6, n_impure
     ref_truth = map_truth({r: truth[r] for r in impure_refs}, state_of_pop)
     true_purity = {int(r): _ref_purity(ref_truth[r], labels[r], L) for r in impure_refs}
 
-    Q0 = Q0 if Q0 is not None else make_generator_2state(1e-3, 1e-3)
+    # Q0=None => fit auto-scales Q to the node-age axis (CLAUDE.md §6: a fixed
+
+    # rate saturates on deep genealogies and washes the painting to pi).
     soft = set(impure_refs)
     common = dict(Q0=Q0, max_iter=max_iter)
     args = (ts, labels, queries, impure_refs, query_truth, ref_truth, L)

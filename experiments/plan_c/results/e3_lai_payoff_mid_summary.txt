@@ -1,0 +1,5 @@
+===== E3 — LAI payoff (sparse/deep regime), 95% CI over seeds =====
+  T_admix=  300: SINGER 0.981±0.013 | true 0.987±0.012 | addressable gap +0.006±0.007 | topology-fixable share of errors 0.57±0.22
+  T_admix=  700: SINGER 0.957±0.025 | true 0.977±0.024 | addressable gap +0.021±0.015 | topology-fixable share of errors 0.75±0.17
+  T_admix= 1500: SINGER 0.902±0.036 | true 0.942±0.033 | addressable gap +0.040±0.020 | topology-fixable share of errors 0.66±0.17
+  T_admix= 3000: SINGER 0.826±0.052 | true 0.904±0.022 | addressable gap +0.077±0.058 | topology-fixable share of errors 0.64±0.11

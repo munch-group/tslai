@@ -1,0 +1,16 @@
+# Toolchain env for building POLEGON from source — dropped into the clone by `tspaint install
+# polegon` (our own glue; NOT in the upstream YunDeng98/POLEGON repo). POLEGON compiles with a
+# single C++17 glob (`$CXX -std=c++17 -O3 POLEGON/POLEGON/*.cpp -o .../polegon`, no external libs —
+# it reads/writes plain-text node/branch/mut tables, so no tskit C API), so the only dependency is
+# a compiler; `tspaint install polegon` runs the compile against this env's `$CXX` and links an
+# rpath into `$CONDA_PREFIX/lib` (works on both linux-64 and osx-arm64; upstream's `-static` is
+# dropped — unnecessary for local use and rejected by Apple's linker).
+[workspace]
+authors = ["Kasper Munch <kaspermunch@birc.au.dk>"]
+channels = ["conda-forge"]
+name = "POLEGON-build"
+platforms = ["osx-arm64", "linux-64"]
+version = "0.1.0"
+
+[dependencies]
+cxx-compiler = "*"

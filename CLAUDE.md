@@ -579,6 +579,239 @@ off. Guards:
   in different demes cannot coalesce) — the structured-coalescent point.
   BASTA/MASCOT correct it. For a v1 LAI tool the naive version is likely fine but
   **biases Q**; state this limitation explicitly.
+  - **[MEASURED — first cut, single seed; the error is upstream in the ARG, not in painting].**
+    The deeper problem is that the ARG *inference* itself uses a (near-)panmictic prior, so it
+    infers topologies the demography forbids. Clean null: msprime **two-pop split, NO migration/
+    admixture** (Ne=1e4, n=10+10, L=2e5, µ=1.2e-8), so every cross-population coalescence must be
+    ≥ T_split and the true ARG scores **exactly 0** below it. Measured the span-weighted fraction of
+    A–B sample pairs whose local TMRCA < T_split (`/tmp` script `crosspop.py`; metric = impossible
+    coalescences): **SINGER 0.081 / 0.092 / 0.115** at T_split = 4k / 10k / 20k (and 6–25% of its
+    *below-split coalescence nodes* are cross-population) — i.e. **8–11% of cross-pop relationships
+    are topologically impossible**, rising with divergence depth (deep cross-pop nodes sit on
+    mutation-poor branches). **POLEGON removes only the dating-fixable fraction** (36% / 22% / 12%
+    reduction → 0.052 / 0.072 / 0.101); **64–88% survive re-dating because they are topological**
+    (a wrongly-*nested* lineage cannot be un-nested by moving node ages within the DAG). **This is
+    the mechanistic explanation of the POLEGON painting null (§7.4): the residual, painting-relevant
+    error is in the topology, which POLEGON does not touch.** ⇒ the real lever is
+    **structured-coalescent-aware ARG inference** (SCAR, §10; MASCOT/BASTA priors), not re-dating.
+    Caveat: tsinfer's much lower rate (~0.02) is partly an artifact — tsdate forests leave deep
+    pairs *unresolved* (no MRCA in the local tree → not counted), so it is under-resolving, not
+    necessarily right.
+  - **[MEASURED — the topology-error → painting-error link, CONFIRMED; 3 seeds × 3 depths]
+    (`/tmp` script `link.py`).** LOO-paint every pure sample (fit θ, `estimate_pi=False`, all samples
+    labelled; read each one's `output.loo_posterior_table` = ancestry from the rest of the tree) and
+    ask whether mis-painting sits where the **topology pulls a sample toward the wrong population**
+    (`pull` = its nearest-neighbour TMRCA is to the opposite pop). **The per-locus link is ironclad:
+    P(mis-paint | pull) = 0.913 vs P(mis-paint | no-pull) = 0.044** (21×; 0.88–0.96 vs 0.01–0.12 in
+    every one of the 9 cells), and **68% of all mis-paint mass sits on `pull` loci** (which are only
+    ~9% of the genome×samples). **SINGER adds real excess mis-painting over the true ARG** — its
+    impossible coalescences create extra `pull` events: depth-resolved mean mis-paint **true
+    0.179/0.057/0.024 → SINGER 0.232/0.086/0.040** at T_split 4k/10k/20k, i.e. **SINGER ≈ doubles the
+    painting error once populations are well-sorted** (the true ILS floor falls with depth; SINGER's
+    inference-error excess does not). **Honest caveat — the naive across-condition correlation is
+    NEGATIVE (−0.80): a depth confound.** Total mis-paint is dominated by the irreducible **ILS
+    floor** (huge at shallow splits), while the crosspop-*pair*-<T_split rate *rises* with depth
+    because a higher threshold mechanically catches deep impossible pairs that are **not** nearest-
+    neighbour and so don't drive painting — so that rate over-counts painting-irrelevant errors. The
+    painting-relevant quantity is `pull` (nearest-neighbour), and the per-locus contrast + the
+    SINGER-vs-true excess carry the causal claim, not the raw pair-rate correlation. **Net: the
+    causal chain is established — panmictic prior → impossible topology → wrong nearest-neighbour →
+    mis-paint (~91% at those loci), un-fixable by POLEGON (re-dating). The lever is
+    structured-coalescent-aware ARG inference (SCAR §10 / MASCOT / BASTA priors).** Outstanding: a
+    fairer front-end metric (unresolved-cross-pop as its own category for tsinfer); does a structured
+    front end actually cut the `pull`/mis-paint rate; and whether this recovers the older-admixture
+    regime (§9) where the query↔reference link — not ILS — is the limit.
+  - **[CHECKED — SCAR is the WRONG tool for the "cut the pull rate" test].** Confirmed from the paper
+    + repo (`sunnyfangfangguo/SCAR_project_repo`; Guo et al. 2022, PLOS CB): SCAR is Bayesian MCMC
+    over **parameters** (migration/recombination rates, Ne) and ancestral **deme-locations** on a
+    **FIXED, pre-reconstructed ARG** — its MCMC does **not** resample topology (`SCARLikelihood` scores
+    a given ARG; `ARGSimulator` only simulates). So SCAR inherits whatever (panmictic-inferred)
+    topology it is handed; the `pull`/mis-paint rate is a **topology** property, so SCAR **cannot**
+    change it — running SCAR on a SINGER ARG would reproduce SINGER's pull rate by construction (a
+    vacuous test; not run). **What the hypothesis actually needs is a structured-coalescent ARG
+    *sampler* (topology inferred under the structured prior).** We *already have* the idealised upper
+    bound: the **true ARG** IS the correct structured-coalescent topology, and it cut mis-paint to the
+    ILS floor (≈ halved SINGER's at deep splits) in the linkage run above — so the achievable gain is
+    real and quantified. The practical candidate is **ARGweaver-D** (Siepel fork — samples ARGs under
+    migration bands), but it is **blocked**: its `.smc` output has cyclic node identity that
+    `io_argweaver.read_argweaver_smc` cannot order (install.py), and plain ARGweaver was already
+    ~all-cyclic on these regimes. So the enabling work is a **descendant-set node identity that
+    survives an SPR** in the ARGweaver-D converter (or another structured ARG sampler that emits clean
+    tree sequences); MASCOT/BASTA are single-tree/phylogenetic, not ARG-scale. Net: **SCAR ≠ the test;
+    the structured-*sampler* path is the right lever but currently tool-blocked.**
+  - **[MEASURED — painting-likelihood reweighting go/no-go; the guide is informative, post-hoc
+    reweighting is not enough] (`/tmp` script `reweight.py`).** Test of the cheap version of a
+    structured-guided sampler: run a decorrelated SINGER ensemble (ts=24, thin=50), weight each member
+    by `exp(painting-loglik)` (= `accumulate_sufficient_statistics(...).loglik`, the span-integrated
+    deme-label likelihood — the twisting potential a BFFG-guided sampler would use), and see if the
+    weighted ensemble's **pull** rate drops toward the true-ARG floor. Clean 2-pop split, no admixture,
+    T_split 10k/20k × 2 seeds. **(i) The potential DISCRIMINATES: corr(painting-loglik, pull) = −0.58**
+    (−0.36…−0.78; and it works with the *self-fit* θ, not just the idealised true-ARG θ — fitted
+    migration q≈2e-5 either way, not inflated). So higher-likelihood members really do have
+    better topology — the necessary condition for a guided/BFFG sampler is **met (GO for the guided
+    method)**. **(ii) But post-hoc whole-ARG reweighting is WEAK (soft no):** pull true-floor 0.027 |
+    naive 0.042 | reweighted **0.037** — only ~⅓ of the way down — for two structural reasons: the
+    span-integrated loglik is so peaked that **ESS≡1.0** (softmax collapses to the single best member),
+    and even the **min-pull member (0.032) sits above the true floor (0.027)** — SINGER's panmictic
+    proposals never *propose* a truth-quality topology, so no reweighting of its output can reach the
+    floor. This is the LOCAL-error/GLOBAL-weight mismatch made concrete: the impossible coalescences are
+    a few nodes per tree, but a whole-ARG weight can only pick among trees SINGER already drew.
+    **Conclusion: the twisting potential is informative enough to be worth guiding with, but you must
+    guide the *proposal* (per-branch threading), not reweight the *output*** — i.e. the BFFG /
+    twisted-SMC build, not a post-hoc reweighter. Caveats: small sims (400–540 sites), 4 conditions,
+    first cut; ESS≡1 is partly the blocked model over-counting each bp as independent label evidence
+    (tempering the weights would soften it but cannot beat the min-member ceiling).
+  - **[DESIGN — the principled endpoint: `plans/PLAN_C_structured_arg_smc.md`].** Sketch of an
+    ancestry-guided structured-coalescent ARG sampler: coalescence rate ∝ co-ancestry probability
+    (MASCOT-style, using tspaint's `Q`/pruning), (A) as textbook MH — which is inefficient because a
+    panmictic proposal + structured target just *rejects* the good moves (the reweighting ceiling in MH
+    clothing) — and (B) embedded in SINGER by scaling its **blockwise-HMM threading** attachment weights
+    by co-ancestry (`Σ_d a_n(d)·a_e(d)`, with `a_e` the LOO/outside message): structure goes *into the
+    proposal HMM*, not an external accept/reject, so it proposes truth-quality topologies and keeps
+    SINGER's near-Gibbs acceptance. Decisive first test: does it cut the `pull` rate below the
+    reweighting ceiling toward the true floor.
+  - **[MEASURED — PLAN C0 de-risking gates E1 + E2-reachability: GO] (`/tmp` script `e1e2.py`).** Both
+    offline, on SINGER's existing output (clean 2-pop split, no admixture, T_split 10k/20k × 2 seeds,
+    ~3.7–5.5k impossible merges/cell). **E1 (does co-ancestry discriminate the impossible attachments the
+    modified HMM would down-weight?):** at every coalescence node, co-ancestry `Σ_d a_c1(d)a_c2(d)` of its
+    two children (CTMC inside messages propagated to the merge time under the fitted `Q`) is **0.335 at
+    impossible (below-split cross-deme) merges vs 0.909 at ok merges, AUC 0.986** — and, crucially,
+    **0.00 false-flag** (no ok merge scores < 0.5), i.e. the guide is *specific*: it would suppress the
+    bad attachments without penalising the good ones (75 % of impossible merges score < 0.5; the rest are
+    mixed-subtree cases, still well below the ok mean). Kill criterion was AUC ≈ 0.5 → passed by a mile.
+    **E2-reachability (could local guiding actually avoid them?):** **~100 %** of impossible merges have a
+    *same-deme alternative branch available at that time* (mean best-alternative co-ancestry 0.856) — so
+    the guided threading essentially always had a correct, compatible attachment to choose instead. Two of
+    the three build gates are green; remaining before writing the SINGER-modification plan: E2's greedy-
+    surgery ceiling (does local repair actually reach the true floor) and E3 (payoff in admixture LAI,
+    esp. older admixture). Plan: `plans/PLAN_C0_prelim_experiments.md`.
+  - **[MEASURED — PLAN C0 gate E2 greedy-surgery: GO, with a design-defining twist] (`e2surgery.py`).**
+    Applied the co-ancestry guide as actual per-marginal-tree SPR surgery (detach the low-co-ancestry
+    child of each below-split cross-deme merge, regraft onto the co-ancestry-maximising extant branch at
+    the same time) and re-measured pull. Robust across 4 conditions: **SINGER pull 0.041 → surgery 0.013**
+    — **not just below the reweighting ceiling (0.032) but below the true floor (0.027)**, in every cell
+    (~350–540 moves/member). **Two conclusions.** (i) **Local co-ancestry moves are decisively powerful —
+    NOT ceiling-limited.** The reweighting ceiling was a *reweighting-specific* artifact (it could only
+    pick among trees SINGER drew); local moves *create* better topologies and blow past it. The E2
+    keystone question — can local guiding fix these errors — is a clear **GO**. (ii) **But co-ancestry
+    *alone* OVER-sorts: it overshoots the truth (0.013 ≈ ½ the true floor).** Being **data-blind**, greedy
+    surgery also "fixes" the *legitimate* ILS cross-deme coalescences (which have low co-ancestry too),
+    producing topologies more deme-sorted than reality. **This defines the build.** Reweighting and greedy
+    surgery are the two degenerate limits — reweighting keeps the mutation likelihood but has no move
+    power (ceiling-limited); surgery has surplus move power but discards the likelihood (over-sorts). The
+    full guided sampler (PLAN C) is exactly the middle: **local-move power × soft co-ancestry rate × the
+    mutation-data likelihood that arrests over-sorting at the truth.** So the data likelihood SINGER
+    already computes is not incidental — it is the *calibrating* force the guide needs, and the build is
+    the only one of the three that keeps all three ingredients. E1 ✓, E2 ✓; remaining gate: E3 (LAI payoff,
+    esp. older admixture).
+  - **[MEASURED — E2.5 likelihood-arrested surgery: directionally confirms the thesis, but the greedy
+    shortcut does NOT suffice; and the whole effect is a SPARSE-data phenomenon] (`experiments/plan_c/`,
+    committed with CIs).** Repeated E2's greedy SPR but accepted a regraft only if it did not raise the
+    **parsimony (mutation) cost** — the build's defining "soft co-ancestry × data likelihood" mechanism,
+    measured for the first time; 6 seeds × 2 depths, 95% CIs. (i) **Sparse (~500 sites, the standard
+    regime):** the arrest helps only *partway* — pull SINGER 0.046 → blind 0.015 → **arrest 0.018** (true
+    floor 0.026); at T=10k it still clearly over-sorts (E2.5 0.026±0.004 vs true 0.039±0.006). The
+    likelihood is **too weak on mutation-poor data** to arrest the over-sort. (ii) **Dense control (µ×10,
+    ~4–6k sites):** the arrest **reaches the floor where ILS is low** (T=20k: E2.5 0.015 = true 0.015) but
+    **still under-shoots where ILS is high** (T=10k: 0.031 vs 0.040). (iii) **The greedy shortcut is
+    inherently biased:** it only ever *removes* cross-deme merges, never adds a legitimate ILS one back, so
+    it systematically over-sorts; the arrest slows but cannot cancel this — a *reversible, full-likelihood*
+    sampler (the real build, ideally with the **time-inhomogeneous** rate) would not have the bias. So the
+    **decision node resolves toward "do NOT ship the greedy offline tool"** — it is not a clean solution;
+    the proper sampler is still the path. (iv) **The big reframe:** on the dense control **SINGER is already
+    ≈ at the floor** (pull 0.029 ± 0.011 vs true 0.028 ± 0.012) — the impossible-coalescence topology error,
+    and thus the entire structured-guiding opportunity, is a **sparse / low-information phenomenon**; on
+    adequate data SINGER's topology is already fine (consistent with SINGER painting ~1.0 on dense data,
+    §7.4). **This makes E3 the pivotal gate:** the build's value is specifically for the sparse / low-
+    diversity / **older-admixture** regime (§9), so E3 must show the sparse-regime topology benefit
+    translates into LAI accuracy there — otherwise the payoff is confined to data where SINGER already wins.
+    Caveats: parsimony is a cruder likelihood than the real model; greedy ≠ the reversible sampler; 6 seeds.
+  - **[MEASURED — E3 the payoff gate: NO-GO for the PLAN C build as scoped]** (`experiments/plan_c/e3_gate.py`,
+    `plans/PLAN_C0_E3_design.md`; `results/e3_gate_interpretable.jsonl`). E3 asks whether a structured
+    ancestry-guided ARG sampler would materially improve LAI. **Two prior verdicts were withdrawn** after
+    adversarial design review: a v1 GO (four independent flaws — a saturating fixed `Q0` inverting the arm
+    ordering; a `mean_ci` using z not t so every PLAN C CI ran ~42% too narrow; **plain** not balanced
+    accuracy on an age-drifting class balance; and a "grows with age" trend that was just `gap ≈ 0.42 ×
+    singer_error`, flat in relative terms) and a v2 design (arm (c)/`recoverable_frac` **unrunnable** — its
+    surgery guide needs a static per-sample deme, which admixed queries lack). A **P0 interpretability map**
+    (true-ARG-only, no SINGER; `e3_p0_interpretability.py`) then fixed the regime: the interpretable window
+    (`0.60 < true_bal_acc < 0.95`) is a **diagonal `T_admix ≈ 0.3–0.8 × T_split`** at every depth — so **weak
+    structure + old admixture is empty** in a 2-pop pulse (`T_admix < T_split ⇒ age/2Ne < τ`), but the
+    thesis **survives at strong (archaic) structure**, reaching age 2 Ne at Fst 0.71. The real gate (5
+    window cells × 8 seeds, thin=50/burn-in 200, `Q0=None`, `estimate_pi=False`, balanced accuracy; arms
+    (b) true / (a´) single-member / (a) merged) gives: **(1) the oracle gap is REAL** — true ARG − single
+    SINGER = **+0.097 bal-acc pooled over old-admixture cells, paired p=3.6e-7, 29/32 seeds positive**
+    (survives removing the merge penalty via (a´) and the class-imbalance via balanced acc — confirms §7.4
+    "bounded by ARG accuracy" with honest stats); **(2) but the gap is NOT reachable by the build's
+    mechanism** — the **addressable share** (fix-mass at loci with a nearest-ref-wrong `pull` AND a locally
+    reachable correct-ancestry ref — what co-ancestry-guided threading repairs) is **0.06–0.23, no cell's CI
+    reaching the pre-registered 0.3**; the build would capture ≈ 0.1 × 0.2 ≈ **0.02 bal-acc** from a C++
+    modification to SINGER. **Verdict: NO-GO for the LOCAL build.** [CORRECTED characterisation — see the
+    attribution follow-up below: the residual is NOT "diffuse", it is STRUCTURE error the local move cannot
+    reach.] The `pull` that dominates PURE-sample error (E1/E2's 91%) does not carry over to admixed queries
+    at full strength, but the reason is reachability, not absence of structure. Caveats
+    (both ways): addressable **grows with age** (slope +0.039, p=.005; 0.23 at the oldest cell — PLAN C's
+    hoped direction) but stays < 0.3 and peaks where the oracle gap itself washes out (rev 0.12, gap p=.051,
+    §9 signal-loss); the reachability proxy is **greedy** so a soft-reweighting build could reach a little
+    more, but E2.5's over-sort finding caps that. **What survives for the paper:** the oracle-gap result
+    (ARG inference is the binding LAI constraint, ~0.1 bal-acc, quantified across the interpretable regime)
+    is clean and publishable; the *local* structured-sampler build is not justified by it. Process
+    artifacts: [[no-premature-conclusions]] — this gate reversed twice before the pre-registered,
+    design-reviewed run.
+  - **[MEASURED — E3 attribution: the residual is STRUCTURE, not "diffuse"; correcting the gate note above]**
+    (`experiments/plan_c/e3_attribution.py`; `results/e3_attribution.jsonl`; 2 cells × 8 seeds). Prompted by
+    the objection that the SINGER−true gap bundles ≥4 sources — (1) panmictic-prior STRUCTURE [the build's
+    target], (2) SMC-vs-SMC´, (3) non-exact MCMC, (4) too-few-mutations non-identifiability — and my gate
+    could not separate them, so "diffuse topology error" was an unjustified label. Isolated (1) with a
+    demographic test: at each fix locus, is the query's nearest labelled ref the wrong ancestry **and** does
+    it coalesce **below `T_split`** (a coalescence the demography *forbids*)? **Result: STRUCTURE = 0.46±0.04
+    of the fix-mass** (moderate 0.48±0.06, archaic 0.45±0.07) — the plurality, NOT SMC/MCMC/identifiability;
+    dating-error-corrected (crosspop 12–36% is dating) topology-structure ~**0.30–0.41**. deep-pull
+    (wrong-ancestry but *above* split — allowed ILS/info) 0.26–0.41; diffuse (nearest-ref-correct-or-none)
+    0.15–0.26. **So the PLAN C premise was RIGHT — the error is largely structure — but the local SCOPE is
+    wrong:** the gate's locally-reachable `addressable` share is only 0.13–0.23, i.e. **the gap
+    (structure 0.46 − local-reachable 0.18 ≈ 0.28) is structure error with no local correct target**, needing
+    non-local rethreading a local co-ancestry move cannot do. **Reconciles the NO-GO:** the *local* build
+    reaches ~0.13–0.23 of a ~0.1 bal-acc gap ≈ **0.02 bal-acc** (NO-GO stands), but the right instrument is a
+    **non-local / whole-ARG structured prior (MASCOT/BASTA-style over the ARG, SCAR §10), not a local
+    threading tweak** — that could target the full ~0.30–0.41 topology-structure share (~0.03–0.04 bal-acc at
+    archaic old-admixture, where nothing else works). Caveat: below-split test uses SINGER's *inferred* times
+    (over-counts structure by the dating-error fraction — safe direction, real component smaller).
+    **[MEASURED — reach pinned]** (`e3_reach.py`; `results/e3_reach.jsonl`; 2 cells × 8 seeds): the LOCAL
+    build's reach (impossible pull WITH a correct-ancestry ref below the split = a valid local re-attach
+    target) is **0.21±0.04** (moderate 0.24, archaic 0.18) — i.e. only ~half of the 0.46 structure error
+    has a local correct target; the other ~0.25 needs NON-LOCAL rethreading. So the local build reaches
+    ~0.21 × ~0.1 gap ≈ **0.02 bal-acc — local NO-GO firm.** Sharp mechanistic detail: reach is *lower* at
+    older admixture (0.18 vs 0.24) because the query's correct-ancestry lineage has drifted away and
+    survives only *above* the split (§9 signal loss) — so exactly where structure error is worst (old
+    admixture), the local move can reach it least, which is the decisive argument for a **non-local /
+    whole-ARG structured prior** over the local threading tweak. **Lesson:** the gate's
+    "diffuse" was a guess my experiment couldn't support — the attribution turned a labelled residual into a
+    measured decomposition, and changed the recommended build (local→global), not the local NO-GO.
+  - **[MEASURED — the WHOLE PLAN C build direction is CLOSED: identifiability floor, not a fixable error]**
+    (`experiments/plan_c/{e3_reach_scan,recoverability_probe}.py`, `reach_probe.py`; `SWEETSPOT_NOTES.md`;
+    `results/{e3_sweetspot,recoverability}.jsonl`). Hunting a regime where the redirected (whole-ARG) build
+    could help: (1) **the local move is reach-capped at ~¼ of SINGER's errors in EVERY regime** (2-pop 0.21,
+    scan 0.29) regardless of the reachability *ceiling* — a selection effect (SINGER errs where the correct
+    target is ambiguous); reach *falls* with admixture age. (2) The **demonstration regime** is
+    archaic-like: **deep split + short tracts + sparse data** (a large window keeps reachability while short
+    tracts starve SINGER's local threading) — the largest oracle gap of the whole study (~0.13–0.15), majority
+    structure, interpretable. (`reach_probe` first REFUTED an Ne_admix hypothesis cheaply — reachability =
+    f(window=T_split−T_admix), not admixed-Ne — before any SINGER compute.) (3) But the pivot's premise
+    (whole-ARG escapes the cap) was gated on **Probe 1 (recoverability)** and FAILED decisively: carriers are
+    tree-independent, so comparing local Fitch parsimony of SINGER's vs the true topology at painting-error
+    loci asks whether the data even prefers the truth — **at 98%±3% of error loci it does NOT (parsimony tie;
+    61% with local sites, ~1.2 sites/locus → genuine non-discrimination, not empty intervals); data prefers
+    truth at ~1%.** ⇒ **the archaic oracle gap is an IDENTIFIABILITY floor, not an inference-quality gap.** No
+    topology-repair method (local surgery, deep surgery, whole-ARG structured prior) recovers a topology the
+    ~1-site/tract data does not identify; and a co-ancestry prior **over-sorts past the truth** (E2/E2.5)
+    because the data can't arrest it there (identifiability + over-sorting together kill it — no force lands
+    on the truth). **Nothing further to build in PLAN C.** This sharpens §7.4/§9: "bounded by ARG accuracy"
+    is, in the sparse regime, bounded by ARG **identifiability** — so the response is **marginalising the ARG
+    posterior** (SINGER ensemble merge → calibrated uncertainty, §7.4), NOT a better prior. Caveat: parsimony
+    is cruder than the branch-length Poisson likelihood, but at ~1 site/locus the mutation signal is minimal,
+    so the indifference is robust. Process: the deep-surgery prototype was killed pre-build by adversarial
+    review (`plans/PLAN_C_prototype_global.md`); Probe 1 is the cheap decisive gate it recommended.
 
 ---
 
@@ -732,6 +965,144 @@ in one call and returns a `Painting` whose `posteriors` carry the mean + `poster
 > outstanding. (SINGER's own `convert_to_tskit` omits `compute_mutation_parents()` and
 > crashes on recurrent mutations; `io_singer` fixes that.) This direction **supersedes
 > `bp/`** for ARG uncertainty and fixes a §6 caveat (calibrated times).
+
+> **[BUILT — POLEGON, the default SINGER post-processing].** `io.singer(...)` now recalibrates each
+> posterior sample's **node ages** with **POLEGON** (Deng, 2025; bioRxiv 10.1101/2025.02.14.638385;
+> https://github.com/YunDeng98/POLEGON) **by default** (`polegon=True`), directly attacking the §6
+> time-calibration risk that biases Q. POLEGON re-estimates node ages on the **fixed topology** from
+> the mutation clock alone — Poisson mutation counts `k(i,n) ~ Poisson(μ·s(i,n)·|t_i−t_n|)`, MCMC
+> under the **full-DAG** constraint `max(child) < t < min(parent)` (node persistence across trees, so
+> tighter than Relate's per-marginal-tree constraint), an **improper uniform prior**, and a final
+> **ARG-rescaling** step (constant-rate-through-time) that corrects the prior misspecification — no
+> coalescent/demographic prior. The paper shows SINGER+POLEGON beats SINGER-alone on pairwise-TMRCA,
+> its distribution, local diversity, and local mutation density. **Integration** (mirrors the
+> `io.tsinfer(date=True)`→tsdate hook and `io_singer`'s own bare-binary pattern): tspaint calls the
+> **bare `polegon` C++ binary** (not upstream's `polegon_master` Python wrapper), writing/reading the
+> **same plain-text node/branch/mut tables** `_read_singer_arg` already handles. POLEGON rewrites
+> **only node ages** (posterior-average, rescaled); tspaint swaps just the node-time column on a copy
+> of the member so edges, sites, mutations, individuals and any stamped sample ids are preserved
+> byte-for-byte (per-mutation *times* are cleared to UNKNOWN — the axis changed). Runs **per ensemble
+> member, before the pooled `fit`/`merge`**, so `paint([G_1..G_M])`, `ensemble.merge_posterior_tables`
+> and `singer_ensemble_experiment` inherit it with no contract change. Defaults follow the paper
+> (`polegon_samples=100`, `polegon_thin=10`, `polegon_scaling=5`; all tunable). **Provisioned like
+> SINGER** (an ARG front-end tool, not a comparator): `tspaint install polegon` clones+builds the
+> single-C++17-glob binary (no external libs — it reads/writes text tables, no tskit C API) into
+> `external/POLEGON/…/polegon`; a missing binary is a **hard error** (`FileNotFoundError` →
+> `tspaint install polegon`), scoped **SINGER-only**. Also `io.polegon(arg, mutation_rate=…)` (public
+> wrapper) and CLI `tspaint trees polegon` for the GWF cluster path (after `merge-arg`, before
+> `fit`). `install_polegon` + path helpers in `io_singer` (`polegon_binary_path`, `DEFAULT_POLEGON`,
+> `$TSPAINT_POLEGON`); tests `tests/test_io_polegon.py`, `tests/test_install.py`.
+
+> **[⚠ CORRECTION — a fixed `Q0` SATURATES the ancestry CTMC on deep genealogies; every painting result
+> below at Ne=1e4 is suspect].** Found while debugging E3 (§6). `em.fit` **only auto-scales the initial
+> generator to the node-age axis when `Q0=None`** — its docstring warns a fixed rate "washes out
+> (`expm(Q0 t) -> stationary`) on a large, calibrated axis … which freezes the EM at the initial Q and
+> collapses the painting toward `pi`". But `singer_ensemble_experiment` **hardcodes**
+> `Q0 = make_generator_2state(1e-3, 1e-3)`, and `polegon_lift_experiment` /
+> `polegon_frontend_comparison` inherited that pattern. On **Ne=1e3** sims (node ages ~1e3–5e3) that
+> gives `Q·t ~ 1–5` — fine. On **Ne=1e4** sims (weak-structure T_split=2e3, and the whole deep/scaled
+> T_split=5e4 sweep) node ages are ~1e4–5e4 ⇒ **`Q·t ~ 10–50`, the CTMC saturates, the painting washes to
+> π and accuracy collapses.** Measured on the scaled regime (Ne=1e4, T_split=5e4, T_admix=300, seed 2):
+> fixed `Q0=1e-3` → fitted q≈9e-4, **confidence 0.07**, SINGER bal-acc **0.899**, true-ARG **0.764**
+> (nonsense — a *perfect* topology painting *worse* than an inferred one, because its branches are
+> correctly the deepest and so saturate hardest); `Q0=None` → q≈5e-6, **confidence 0.98**, SINGER
+> **0.995**, true **1.000** (correct ordering). ⇒ **The deep/scaled painting numbers were understated by
+> ~0.10–0.24 and the "deep/sparse regime is hard for painting" characterisation is largely an artifact.**
+> Specifically suspect: the weak-structure POLEGON arm (0.748 vs ceiling 0.779), the deep/sparse
+> `polegon_lift` painting (0.859/0.726), and the deep/sparse 3-front-end comparison (SINGER 0.859 vs
+> tsinfer 0.769). POLEGON *changes node ages*, so with a fixed `Q0` the two arms sit at different `Q·t`
+> and wash differently — the deep-regime POLEGON **painting** A/B is confounded (the **node-age** results,
+> and the strong-structure/dense painting where `Q·t~1`, are unaffected). **Unaffected:** the PLAN C gate
+> evidence (E1/E2/E2.5, pull/mis-paint, reweighting) — those call `fit` **without** `Q0`, i.e. auto-scaled
+> (fitted q≈2e-5, consistent).
+>
+> **[FIXED — 2026-07-17].** (1) `em.fit` now emits a `RuntimeWarning` when `Q0 × mean(node age) >
+> _QT_SATURATED` (=10): the fixed-`Q0` saturation can no longer bite silently (regression test
+> `tests/test_em.py::test_fit_warns_when_fixed_Q0_saturates_the_time_axis`). (2) **Ten call sites** —
+> `compare.tspaint_paint` (the flagship head-to-head painter), `introgression`, `bp`, `dating`, all
+> `experiments.py` painters, and the **`tspaint fit` CLI** — used to intercept `Q0=None` and substitute a
+> fixed `make_generator_2state(1e-3,1e-3)`, defeating the auto-scale; they now pass `Q0` through, so `None`
+> reaches the node-age scaling. The `tspaint fit` CLI hardcode was a genuine **user-facing bug** (any
+> human-scale dataset silently washed to π, no override). The public `api.paint` was already correct.
+> Full suite green (457 passed). **Still OUTSTANDING:** re-run the invalidated Ne=1e4 painting numbers
+> above (weak-structure POLEGON 0.748, deep/sparse `polegon_lift`, 3-front-end SINGER-vs-tsinfer) with
+> the corrected paths — they remain suspect in the §7.4 notes until re-measured. Separately, the PLAN C
+> `mean_ci` helper was **corrected z→t** the same day (see the E3 note in §6): every PLAN C CI published
+> before then ran ~42% (n=5) / ~31% (n=6) too narrow — E2/E2.5's headline conclusions survive the
+> correction; one dense-regime E2.5 sub-claim (over-sort distinguishable at T=10k) softens to p=0.067.
+
+> **[MEASURED — the POLEGON lift on SINGER, `experiments.polegon_lift_experiment`].** Controlled A/B:
+> run SINGER **once**, then apply POLEGON to each member (identical topologies, recalibrated ages),
+> score both against local-ancestry truth. Strong-structure sims (Ne=1e3, T_split=5e3, L=1e5, ~10+10
+> haps, 3 seeds each):
+> - **Node ages — POLEGON delivers, reproducing the paper.** Mean pairwise-TMRCA error vs the true
+>   ARG **drops ~37–40%**: T_admix=300 **0.020→0.012**, T_admix=700 **0.057→0.036** (4/6 seeds
+>   improve; metric `diversity(mode="branch")/2`, the paper's headline stat). This is the real,
+>   measured benefit — and exactly what the downstream demography/dating consumers read.
+> - **Painting — no lift in ANY regime tested.** Merged balanced accuracy is **unchanged**: strong
+>   structure Δ=+0.000 at both ages (base already 1.000 @ T=300, 0.965 @ T=700 — at/near the true-ARG
+>   ceiling); and, crucially, **weak** structure (Ne=1e4, T_split=2e3, 4 seeds — painting has real
+>   headroom, base 0.748 vs ceiling 0.779) still shows **no gain** (Δ=−0.015, within seed noise;
+>   individual seeds −0.037/−0.003/+0.004/−0.022). Calibration is not improved either (ECE Δ ≈ 0,
+>   noisy). Painting is bound by tree topology and the query↔reference genealogical signal, not by
+>   node-age calibration, so POLEGON's better times don't move argmax — consistent with §9's "bounded
+>   by ARG accuracy" and the head-to-head "tspaint's edge is calibration, not raw accuracy". The
+>   node-age lift itself persists at weak structure (TMRCA relerr 0.072→0.065).
+> - **Deep human-scale / sparse (Ne=1e4, T_split=5e4, µ=1.2e-8, r=1e-8, ~420–460 sites, 3 seeds/age)
+>   — same story, with a noisy calibration hint.** Node-age error still drops (TMRCA relerr T=300
+>   0.063→0.055, T=700 0.042→0.034, ~13–17%). Painting accuracy again **does not improve** (Δ −0.013 /
+>   −0.055, dominated by ±0.09–0.12 seed swings — ARG-inference noise, not node-age-limited). The one
+>   new signal: **ECE improves at both ages** (T=300 0.303→0.247, T=700 0.255→0.236) — the first
+>   painting-side benefit, on the *calibration* axis, plausibly because better-calibrated times give
+>   better-calibrated posteriors; noisy at 3 seeds, do not overclaim.
+> - **[CORRECTION — decorrelated large ensemble, thin=50 / M≈40].** Re-running the deep/sparse regime
+>   with **40 genuinely independent** SINGER draws (saved 50 iters apart, vs the 6 *autocorrelated*
+>   draws at thin=8 above) **weakens every signal**: node-age lift shrinks into the noise and **flips
+>   sign by age** (TMRCA relerr T=300 0.063→0.059 Δ−0.005; T=700 0.031→0.041 Δ**+**0.010); painting
+>   accuracy still shows no consistent effect (T=300 Δ−0.035, T=700 Δ+0.021 — opposite signs); and the
+>   ECE "hint" **does NOT hold** — better at T=300 (0.317→0.251) but worse at T=700 (0.264→0.275). So
+>   the M=6 deep/sparse lifts above (node-age −13–17%, ECE both ages) were **partly small-sample /
+>   autocorrelation artifacts**. **[RESOLVED below]** but the strong-structure −37–40% **re-confirms at
+>   thin=50/M≈40** (next bullet), so the lift is **real on dense data, not a universal artifact** — the
+>   sparse washout is a **data-density** limit, not merely ensemble size. In the sparse regime the
+>   dominant noise is **data sparsity** (~450 sites), which more members cannot average away — only more
+>   seeds / more sites can. (Credit to the reviewer who flagged that 6 correlated draws ≠ 6 independent
+>   samples, and that `thin` must decorrelate the chain.)
+> - **[MEASURED — strong structure at thin=50/M≈40 + tsinfer head-to-head] (`polegon_frontend_comparison`).**
+>   Dense sims (Ne=1e3, T_split=5e3, ~860–1273 sites, 3 seeds/age), four arms vs truth — SINGER,
+>   SINGER+POLEGON, tsinfer+tsdate, tsinfer+POLEGON (`estimate_pi=False`). **SINGER node-age lift SURVIVES
+>   decorrelation** (unlike sparse): TMRCA relerr **T=300 0.012→0.008, T=700 0.041→0.029 (~−30%, better on
+>   5/6 seeds)** — smaller than the thin=8 −37–40% (base is also better at M=40) but real and consistent.
+>   **Painting: still no accuracy gain** (SINGER 0.992→1.000 / 0.955→0.956, at ceiling; only a noisy +0.016
+>   on tsinfer at T=700 from one seed). **ECE slightly WORSE with POLEGON on dense data** (+0.018 / +0.023)
+>   — the sparse-regime ECE hint did NOT generalise. **tsinfer comparison:** on adequate data
+>   tsinfer+tsdate **paints as well as SINGER** (0.999 vs 0.992–1.000 @ T=300; 0.962 vs 0.955 @ T=700) with
+>   comparable, mixed node ages (tsdate relerr 0.027 / 0.025 — worse than SINGER @ T=300, better @ T=700).
+>   **POLEGON is an *inconsistent* calibrator for a tsinfer point estimate** (vs tsdate: node −0.013 @
+>   T=300 but +0.016 @ T=700; ECE up) — **tsdate is the more reliable tsinfer calibrator; POLEGON's home is
+>   the SINGER pipeline it was built for.**
+> - **[MEASURED — deep/sparse 3-front-end at thin=50/M≈40] (`polegon_frontend_comparison`, `include_argweaver`).**
+>   Scaled regime (Ne=1e4, T_split=5e4, µ=1.2e-8, r=1e-8, ~420–460 sites, 3 seeds/age). (i) **SINGER (ensemble)
+>   beats tsinfer (point estimate) on painting where data is thin** — bal-acc T=300 **0.859 vs 0.769**, T=700
+>   **0.726 vs 0.655** — SINGER's Bayesian posterior lifts the sparse-data ARG-quality bound (§7.4; tsinfer's
+>   lower ECE just tracks its lower accuracy). (ii) **POLEGON on SINGER: mixed / no reliable gain on sparse
+>   data** (painting T=300 0.859→0.824, T=700 0.726→0.746; node 0.063→0.059 / 0.031→0.041) — the data-density
+>   washout again. (iii) **POLEGON is a *bad* calibrator for a tsinfer point estimate on sparse data** — it
+>   **wrecks** node ages vs tsdate (T=300 relerr 0.033→0.128) and doesn't help painting — confirming, now on
+>   sparse data too, that **tsdate is tsinfer's calibrator and POLEGON's home is the SINGER pipeline**. (iv)
+>   **ARGweaver is non-viable here**: at L=1e5 essentially **all** its posterior SMC samples accumulate a
+>   cyclic (parent,child) edge set with no valid node-time ordering (0/28 usable; 2/14 at L=5e4; the rate
+>   rises with recombination/length), so no ARGweaver arm could be scored. Added opt-in
+>   `io.argweaver(..., skip_unreadable=True)` to keep the readable samples instead of failing the whole
+>   ensemble — but on this regime there are none (a documented tspaint↔ARGweaver SMC-cycle limit, install.py).
+> **Takeaway (final): POLEGON's robust, real benefit is node-age calibration on WELL-INFERRED (dense)
+> SINGER ARGs — ~30% lower pairwise-TMRCA error, surviving proper decorrelation — exactly what downstream
+> demography/dating consumes. It washes into the noise on sparse data (a data-signal limit, not just small
+> ensembles), does NOT improve painting *accuracy* in any regime, and slightly worsens painting calibration
+> on dense data. As the default post-processing of SINGER output it is justified as a node-age quality step
+> that is harmless to painting — not a painting booster. tsinfer+tsdate is a comparable front end on
+> adequate data and its own better calibrator.** Remaining **outstanding**: whole-genome / very-low-diversity
+> data; any regime that moves painting *accuracy*; and mutation-map passthrough (v1 requires a scalar `_m`).
 
 > **[MEASURED — merge-helps hunt].** No regime found where merging SINGER samples improves
 > *argmax accuracy* (gain ≤ 0 across weaker structure / more diversity / sparse data;
@@ -1067,10 +1438,15 @@ literature — lead the novelty there. But the *framing* ("tree-native LAI reach
 older admixture") now has direct neighbours; treat the first two below as the real
 head-to-head, the rest as distinct objects.
 
-> **[verify-DOI]** All 2026 bioRxiv entries below carry an unusual `10.64898/…`
-> prefix as reported by the search pass — confirm on bioRxiv before citing. ARGMix
-> author order and whether Pearson & Durbin outputs are calibrated also need PDF
-> confirmation.
+> **[VERIFIED — 2026-07-27, `plans/HEADTOHEAD_scoping.md`].** The `10.64898/…` prefix is **REAL, not an
+> error** — bioRxiv migrated to the openRxiv DOI prefix (Crossref resolves it), so it is legitimate for
+> all 2026 bioRxiv entries below. **ARGMix** = Shanks, Bonet, Comajoan Cara & Ioannidis (order confirmed),
+> DOI **`10.64898/2026.04.05.714076`** (PMC13082007), UCSC "AI-sandbox" group. **ARGMix has NO public code
+> or weights; both ARGMix and Pearson & Durbin output HARD CALLS with NO calibration/uncertainty** (verbatim
+> search) — so a live re-run is blocked (ARGMix) / a multi-day legacy-TF port (AncestralPaths), but the
+> calibration axis is **uncontested**: run tspaint on THEIR published benchmark, don't run their code on
+> ours (scoping doc, strategy 3). Pearson & Durbin = bioRxiv preprint only (never journal-published);
+> applied at scale as Irving-Pease et al. 2024.
 
 - **ARGMix** (Shanks, Bonet, Comajoan Cara & Ioannidis, 2026; bioRxiv [verify-DOI])
   — graph transformer doing LAI on the marginal coalescent trees of a Relate ARG,
@@ -1218,6 +1594,12 @@ tspaint/
 - Wong, Y., Ignatieva, A., Koskela, J., Gorjanc, G., Wohns, A. W. & Kelleher, J.
   (2024). A general and efficient representation of ancestral recombination
   graphs. *Genetics* 228(1), iyae100. (ARG/tree-sequence representation.)
+- Deng, Y. (2025). POLEGON: Prior-Oblivious Length Estimation in Genealogies with
+  Oriented Network. *bioRxiv* 2025.02.14.638385, doi
+  10.1101/2025.02.14.638385. https://github.com/YunDeng98/POLEGON (Prior-free
+  node-age recalibration on a fixed ARG topology from the mutation clock; the
+  default post-processing of SINGER output — §6, §7.4. [verify-DOI/author-list on
+  bioRxiv before citing in a write-up].)
 - Brandt, D. Y. C., Huber, C. D., Chiang, C. W. K. & Ortega-Del Vecchyo, D.
   (2024). The Promise of Inferring the Past Using the ARG. *Genome Biol. Evol.*
   16(2), evae005.

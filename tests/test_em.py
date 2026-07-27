@@ -8,6 +8,8 @@ We forward-simulate ancestry states under a known (Q_true, pi_true), hard-clamp
 every tip, and check EM recovers the rates and root frequencies with a
 monotonically non-decreasing log-likelihood.
 """
+import warnings
+
 import numpy as np
 import pytest
 import tskit
@@ -144,3 +146,22 @@ def test_fit_rejects_label_state_out_of_range():
         fit(sim.ts, bad, K=2, max_iter=1)
     # the valid labels still fit and run
     fit(sim.ts, sim.labels, K=2, max_iter=1)
+
+
+def test_fit_warns_when_fixed_Q0_saturates_the_time_axis():
+    """A fixed ``Q0`` is not scaled to the node-age axis, so on a deep genealogy ``Q·t >> 1``
+    saturates the CTMC: the E-step goes uninformative and the painting washes to ``pi``. This
+    failed silently once (CLAUDE.md §6) and — perversely — hurt the *best* ARG most, since its
+    branches are correctly the deepest. ``Q0=None`` auto-scales and must stay silent."""
+    ts = balanced_binary_ts(3, bl=500.0)                 # mean internal node age ~ 1e3
+    labels = {i: (i % 2) for i in range(8)}
+    mean_age = float(np.mean(ts.tables.nodes.time[ts.tables.nodes.time > 0]))
+
+    with pytest.warns(RuntimeWarning, match="saturates"):
+        fit(ts, labels, K=2, Q0=make_generator_2state(1e-1, 1e-1), max_iter=2, n_jobs=1)
+
+    with warnings.catch_warnings():                       # both must be silent
+        warnings.simplefilter("error", RuntimeWarning)
+        fit(ts, labels, K=2, Q0=None, max_iter=2, n_jobs=1)
+        fit(ts, labels, K=2, Q0=make_generator_2state(1 / mean_age, 1 / mean_age),
+            max_iter=2, n_jobs=1)

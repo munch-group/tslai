@@ -9,7 +9,10 @@ sequence (or, for SINGER, an ensemble of posterior samples):
   ``--compress`` convert); build the binaries once with ``tspaint install relate``;
 * :func:`singer` — SINGER Bayesian posterior ARG samples (a ``list`` — the input to the
   ensemble merge, CLAUDE.md §7.4). Needs an explicit ``Ne`` (SINGER's binary requires ``-Ne``);
-  get one from :func:`estimate_ne` (π/4μ).
+  get one from :func:`estimate_ne` (π/4μ). Each sample's node ages are **re-calibrated with
+  POLEGON by default** (``polegon=True``, CLAUDE.md §6) — build the binary once with
+  ``tspaint install polegon``, or pass ``polegon=False``. :func:`polegon` exposes the same step
+  for the cluster/GWF path.
 * :func:`argweaver` — ARGweaver posterior ARG samples (a ``list``; an alternative to
   :func:`singer`). Also needs an explicit ``Ne`` (``arg-sample`` requires ``-N``, via
   :func:`estimate_ne`); its ``.smc`` samples carry only trees (no mutations), which is all
@@ -32,7 +35,7 @@ from __future__ import annotations
 
 from .io_tsinfer import tsinfer, add_mutations, infer_tree_sequence
 from .io_singer import (singer, singer_windowed, singer_tree_sequences, write_haploid_vcf,
-                        singer_window, build_merge_table, run_merge_arg)
+                        singer_window, build_merge_table, run_merge_arg, polegon)
 from .io_argweaver import argweaver, write_sites
 from .io_relate import (relate, relate_convert, check_persistence, convert_relate,
                         windows as relate_windows)
@@ -49,6 +52,8 @@ __all__ = [
     "relate_windows",
     # ... or the per-window primitives it is built from (the cluster/GWF unit)
     "singer_window", "build_merge_table", "run_merge_arg",
+    # POLEGON node-age recalibration (default post-processing of SINGER output; §6, §7.4)
+    "polegon",
     # data prep (normalise / slice a source before a front end)
     "subset_data", "resolve_variants", "Variants", "estimate_ne", "pseudohaploid", "source_kind",
     # sample identity: front ends stamp source ids; labels/queries resolve str-or-int keys

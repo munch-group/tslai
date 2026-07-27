@@ -6,6 +6,7 @@ ensemble pipeline decomposes as::
 
     tspaint trees singer-window ... (× windows)   # Stage 3
     tspaint trees merge-arg     ... (× members)   # Stage 3
+    tspaint trees polegon       ... (× members)   # Stage 3 (default node-age recalibration)
     tspaint fit   member_*.trees --labels L -o params.npz        # one pooled fit
     tspaint paint member_i.trees --params params.npz -o m_i.npz  # × members (independent)
     tspaint merge m_*.npz -o merged.npz                          # marginalise the ARG
@@ -97,7 +98,6 @@ def cli():
 def fit(trees, labels_path, soft_refs, estimate_pi, deadband, max_iter, tol, cores, out):
     """Fit the ancestry model (Q, pi, w) pooled across one or more TREES → params.npz."""
     from .em import fit as _fit
-    from .model import make_generator_2state
     from .serialize import save_params
 
     from .ids import resolve_labels, resolve_ids
@@ -106,7 +106,7 @@ def fit(trees, labels_path, soft_refs, estimate_pi, deadband, max_iter, tol, cor
     soft = resolve_ids(ts_list[0], read_id_list(soft_refs))
     n_jobs = _cores(cores)
     res = _fit(ts_list if len(ts_list) > 1 else ts_list[0], labels,
-               Q0=make_generator_2state(1e-3, 1e-3), max_iter=max_iter, tol=tol,
+               Q0=None, max_iter=max_iter, tol=tol,   # auto-scale Q to the node-age axis (§6)
                soft_refs=set(soft) if soft else None, estimate_pi=estimate_pi, n_jobs=n_jobs)
     save_params(out, Q=res.Q, pi=res.pi, w=res.w, K=res.Q.shape[0], labels=labels,
                 deadband=deadband, estimate_pi=estimate_pi, loglik_history=res.loglik_history)
@@ -436,17 +436,32 @@ def trees_relate_convert(anc, mut, out):
 @click.option("--singer-arg", "singer_args", multiple=True,
               help="passthrough SINGER flag/value, repeatable (e.g. the stateful -resume / -debug).")
 @click.option("--length", "sequence_length", type=float, default=None)
+@click.option("--polegon/--no-polegon", "polegon", default=True, show_default=True,
+              help="POLEGON node-age recalibration of each member (needs `tspaint install polegon`).")
+@click.option("--polegon-samples", "polegon_samples", type=int, default=100, show_default=True,
+              help="POLEGON -num_samples.")
+@click.option("--polegon-thin", "polegon_thin", type=int, default=10, show_default=True,
+              help="POLEGON -thin.")
+@click.option("--polegon-scaling", "polegon_scaling", type=int, default=5, show_default=True,
+              help="POLEGON -scaling_rep.")
 @click.option("-d", "--out-dir", required=True, type=click.Path(), help="dir for member_*.trees.")
 def trees_singer(source, ts, mcmc_step, mcmc_burnin, m, Ne, ratio, r, polar, ploidy, seed, recomb_map,
-                 mut_map, penalty, hmm_epsilon, psmc_bins, fast, singer_args, sequence_length, out_dir):
-    """Sample a posterior ARG ensemble with SINGER (whole genome) → member_*.trees."""
+                 mut_map, penalty, hmm_epsilon, psmc_bins, fast, singer_args, sequence_length,
+                 polegon, polegon_samples, polegon_thin, polegon_scaling, out_dir):
+    """Sample a posterior ARG ensemble with SINGER (whole genome) → member_*.trees.
+
+    Each member's node ages are POLEGON-recalibrated by default (build the binary once with
+    ``tspaint install polegon``); pass ``--no-polegon`` to keep SINGER's own ages.
+    """
     from .io import singer
     src = _load_ts(source) if str(source).endswith(".trees") else source
     ensemble = singer(src, ts=ts, mcmc_step=mcmc_step, mcmc_burnin=mcmc_burnin,
                       _Ne=Ne, _m=m, _r=r, _ratio=ratio, _polar=polar, _ploidy=ploidy, _seed=seed,
                       _recomb_map=recomb_map, _mut_map=mut_map, _penalty=penalty,
                       _hmm_epsilon=hmm_epsilon, _psmc_bins=psmc_bins, _fast=fast,
-                      singer_args=list(singer_args) or None, sequence_length=sequence_length)
+                      singer_args=list(singer_args) or None, sequence_length=sequence_length,
+                      polegon=polegon, polegon_samples=polegon_samples, polegon_thin=polegon_thin,
+                      polegon_scaling=polegon_scaling)
     ensemble = ensemble if isinstance(ensemble, list) else [ensemble]
     os.makedirs(out_dir, exist_ok=True)
     for i, member in enumerate(ensemble):
@@ -559,6 +574,29 @@ def trees_merge_arg(manifest, member, skip_gaps, coords, merge_arg_script, pytho
     _echo(f"merge-arg member {member}: {len(rows)} windows -> {out}")
 
 
+@trees.command("polegon")
+@click.argument("trees_path", type=click.Path(exists=True, dir_okay=False))
+@click.option("-m", "--mut-rate", "m", type=float, default=None, help="mutation rate (POLEGON -m).")
+@click.option("--mut-map", "mut_map", type=click.Path(exists=True), default=None,
+              help="POLEGON -mutation_map file (overrides -m).")
+@click.option("--samples", "num_samples", type=int, default=100, show_default=True, help="POLEGON -num_samples.")
+@click.option("--thin", type=int, default=10, show_default=True, help="POLEGON -thin.")
+@click.option("--scaling-rep", "scaling_rep", type=int, default=5, show_default=True, help="POLEGON -scaling_rep.")
+@click.option("--seed", type=int, default=42, show_default=True)
+@click.option("-o", "--out", required=True, type=click.Path(), help="recalibrated .trees.")
+def trees_polegon(trees_path, m, mut_map, num_samples, thin, scaling_rep, seed, out):
+    """Recalibrate a member's node ages with POLEGON (the cluster/GWF step after merge-arg).
+
+    Applies the same node-age recalibration that ``trees singer`` does by default, to a stitched
+    member .trees (mutations required). Build the binary once with ``tspaint install polegon``.
+    """
+    from .io import polegon
+    ts = polegon(_load_ts(trees_path), mutation_rate=m, mut_map=mut_map, num_samples=num_samples,
+                 thin=thin, scaling_rep=scaling_rep, seed=seed)
+    ts.dump(out)
+    _echo(f"polegon: recalibrated {ts.num_nodes} node ages -> {out}")
+
+
 def _read_manifest(path):
     """Read a windows manifest TSV: rows ``window_index start end out_prefix`` (# comments ok)."""
     windows = []
@@ -603,6 +641,22 @@ def install_singer_cmd(commit, force):
     path = install_singer(commit=commit, force=force, log=_echo)
     _echo(f"\nSINGER ready: {path}")
     _echo(f"tspaint uses it automatically; to use it from elsewhere set TSPAINT_SINGER={path}")
+
+
+@install.command("polegon")
+@click.option("--commit", default=None, help="POLEGON commit to pin (default: the tested pin).")
+@click.option("--force", is_flag=True, help="rebuild even if the polegon binary already exists.")
+def install_polegon_cmd(commit, force):
+    """Clone + build POLEGON from source (linux-64 / osx-arm64).
+
+    Builds the `polegon` binary where tspaint finds it automatically, so `tspaint.io.singer`'s
+    default node-age recalibration (`polegon=True`) and `tspaint trees polegon` work with no extra
+    config.
+    """
+    from .install import install_polegon
+    path = install_polegon(commit=commit, force=force, log=_echo)
+    _echo(f"\nPOLEGON ready: {path}")
+    _echo(f"tspaint uses it automatically; to use it from elsewhere set TSPAINT_POLEGON={path}")
 
 
 @install.command("argweaver")

@@ -73,9 +73,12 @@ def _singer_ensemble(panel, *, Ne, mutation_rate, recombination_rate, n_singer, 
     if log:
         log(f"tspaint: running SINGER (n={n_singer}, burn_in={burn_in}, thin={thin}) on "
             f"{variants.positions.size} sites, {variants.genotypes.shape[1]} haplotypes")
+    # polegon=False: the benchmark isolates SINGER's own ARG (POLEGON node-age recalibration is a
+    # separate front-end feature; keep the head-to-head SINGER-only and free of the extra binary).
     ensemble = singer(variants, _Ne=Ne, _m=mutation_rate,
                       _r=recombination_rate, ts=n_singer,
-                      mcmc_step=thin, mcmc_burnin=burn_in * thin, _seed=seed, singer_bin=singer_bin)
+                      mcmc_step=thin, mcmc_burnin=burn_in * thin, _seed=seed, singer_bin=singer_bin,
+                      polegon=False)
     if not isinstance(ensemble, (list, tuple)):     # singer() collapses a 1-member ensemble
         ensemble = [ensemble]
     return list(ensemble), n_query, ref_states

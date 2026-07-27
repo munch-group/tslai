@@ -38,6 +38,41 @@ def test_install_singer_cli_registered():
     assert "singer" in cli.commands["install"].commands
 
 
+# --- `tspaint install polegon` plumbing (default node-age recalibration of SINGER output) --------
+
+def test_polegon_install_paths_respect_tools_dir(monkeypatch, tmp_path):
+    monkeypatch.setenv("TSPAINT_TOOLS_DIR", str(tmp_path))
+    monkeypatch.delenv("TSPAINT_POLEGON", raising=False)
+    assert io_singer.polegon_install_dir() == str(tmp_path / "POLEGON")
+    assert io_singer.polegon_binary_path() == \
+        str(tmp_path / "POLEGON" / "POLEGON" / "POLEGON" / "polegon")
+
+
+def test_polegon_binary_under_install_dir(monkeypatch):
+    monkeypatch.delenv("TSPAINT_TOOLS_DIR", raising=False)
+    assert io_singer.polegon_binary_path().startswith(io_singer.polegon_install_dir())
+    assert io_singer.polegon_binary_path().endswith(os.path.join("POLEGON", "POLEGON", "polegon"))
+
+
+def test_polegon_env_recipe_exists_and_has_dependencies():
+    from tspaint.install import _polegon_env_recipe
+    recipe = _polegon_env_recipe()
+    assert os.path.exists(recipe)
+    assert "[dependencies]" in open(recipe).read()
+
+
+def test_polegon_pin_is_full_sha():
+    from tspaint.install import POLEGON_COMMIT, POLEGON_REPO
+    assert len(POLEGON_COMMIT) == 40 and all(c in "0123456789abcdef" for c in POLEGON_COMMIT)
+    assert POLEGON_REPO.endswith("/POLEGON")
+
+
+def test_install_polegon_cli_registered():
+    from tspaint.cli import cli
+    assert "polegon" in cli.commands["install"].commands
+    assert "polegon" in cli.commands["trees"].commands
+
+
 # --- `tspaint install relate` plumbing (relate_lib Convert + Relate + EstimatePopulationSize) ----
 
 def test_relate_install_paths_respect_tools_dir(monkeypatch, tmp_path):

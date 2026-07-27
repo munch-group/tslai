@@ -1,0 +1,9 @@
+===== Probe 1 (recoverability), archaic testbed (95% t-CI over seeds) =====
+  data PREFERS truth (fixable)   : 0.01 ± 0.02
+  data indifferent (identifiab.): 0.98 ± 0.03
+  data prefers SINGER (identif.) : 0.01 ± 0.03
+  mean local parsimony gap (SINGER − true), >0 = truth fits better: -0.00 ± 0.03
+  mean local sites at error loci: 1.2 ± 0.2  | of ties, share WITH local sites (meaningful, not empty-interval): 0.61 ± 0.05
+
+GO (pivot alive) if data PREFERS truth at a large fraction of error loci (SINGER suboptimal,
+fixable). STOP (pivot dead) if mostly tie/SINGER-preferred (identifiability floor).

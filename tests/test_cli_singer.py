@@ -88,7 +88,7 @@ def test_singer_windowed_stitches_across_windows(tmp_path):
                        recombination_rate=1e-8, random_seed=5).ts, rate=3e-7, random_seed=5)
     ens = singer_windowed(ts, window_size=3e4, _Ne=1000, _m=3e-7,
                           _r=1e-8, ts=3, mcmc_step=2, mcmc_burnin=2,
-                          _seed=11, n_jobs=2, workdir=str(tmp_path))
+                          _seed=11, n_jobs=2, workdir=str(tmp_path), polegon=False)   # isolate SINGER
 
     ens = ens if isinstance(ens, list) else [ens]
     assert len(ens) == 3                                       # ts=3 members stitched across windows

@@ -58,7 +58,7 @@ def test_singer_tree_sequences_sample_aligned():
                                 model=msprime.BinaryMutationModel())
     samples = tspaint.io.singer(tsm, _Ne=1000, _m=2.5e-7,
                                 _r=1e-8, ts=4, mcmc_step=2,
-                                mcmc_burnin=4, _seed=7)
+                                mcmc_burnin=4, _seed=7, polegon=False)   # isolate SINGER
     assert len(samples) >= 1
     for g in samples:
         assert g.num_samples == tsm.num_samples        # sample count + order preserved

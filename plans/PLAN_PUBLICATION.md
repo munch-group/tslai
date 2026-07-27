@@ -11,6 +11,25 @@
 > **Status: the original framing is dead, a better one is available, and three cheap measurements
 > decide which paper we write. Do not choose the framing before they land.**
 
+> **➕ ADDENDUM (2026-07-27) — three session findings that feed this plan; nothing here changes the
+> framing recommendation, they sharpen it:**
+> 1. **The per-locus power track (§7.2) now has a MEASURED anchor: an identifiability floor.** The PLAN C
+>    investigation (`plans/PLAN_C0_E3_design.md`, `experiments/plan_c/`) proved that in the sparse/archaic
+>    regime, painting error is **identifiability-limited, not inference-limited**: at 98% of an ARG
+>    painter's error loci the *true* topology fits the mutation data no better than the inferred one
+>    (parsimony tie, ~1 site/tract). This is the "**power desert, not introgression desert**" thesis
+>    (§9.2) with a mechanism, and direct evidence that "bounded by ARG accuracy" (§7.4/§9) is, in the
+>    thin-information regime, bounded by ARG *identifiability* — which **no better ARG inference can cross;
+>    only posterior marginalisation (the SINGER ensemble, §1/§7.4) expresses it honestly.** Strengthens
+>    Framings B and D and the power track; retires any hope that better inference rescues the deep regime.
+> 2. **The PLAN C build (structured-coalescent-guided ARG sampler) is CLOSED**, for the same
+>    identifiability reason — so §7.6's "front-end around the mugration bias with a structured ARG sampler"
+>    is not a build we pursue; use the *existing* structured front ends (SINGER/ARGweaver-D) as-is.
+> 3. **The ARG-native head-to-head is scoped (`plans/HEADTOHEAD_scoping.md`):** ARGMix has **no public code
+>    or weights** (blocked); AncestralPaths is a multi-day legacy-TF port; **neither is calibrated**
+>    (confirms §14). Recommendation there matches §2/§4 here — **run tspaint on THEIR published benchmark
+>    via `io_relate`, not their code on ours** — and clears the `[verify-DOI]` flag (§14).
+
 ---
 
 # PART I — THE NEAR TERM

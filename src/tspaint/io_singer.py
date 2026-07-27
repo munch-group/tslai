@@ -35,7 +35,8 @@ from .ids import attach_sample_ids
 
 __all__ = ["singer", "singer_windowed", "write_haploid_vcf", "singer_tree_sequences",
            "singer_window", "build_merge_table", "run_merge_arg",
-           "singer_install_dir", "singer_binary_path", "repo_root"]
+           "singer_install_dir", "singer_binary_path", "repo_root",
+           "polegon", "polegon_install_dir", "polegon_binary_path"]
 
 
 def repo_root():
@@ -103,6 +104,37 @@ DEFAULT_SINGER = os.environ.get("TSPAINT_SINGER") or singer_binary_path()
 #: SINGER's ``merge_ARG.py`` helper, at the same install location unless ``$TSPAINT_MERGE_ARG``.
 DEFAULT_MERGE_ARG = os.environ.get("TSPAINT_MERGE_ARG") or os.path.join(
     singer_install_dir(), "SINGER", "SINGER", "merge_ARG.py")
+
+
+def polegon_install_dir():
+    """Clone root that ``tspaint install polegon`` builds into (``<tools-dir>/POLEGON``).
+
+    Returns
+    -------
+    str
+        The path ``<tools-dir>/POLEGON``, where ``tools-dir`` is ``$TSPAINT_TOOLS_DIR`` if set,
+        else ``<repo>/external`` (:func:`repo_root`).
+    """
+    return os.path.join(_tools_dir(), "POLEGON")
+
+
+def polegon_binary_path():
+    """Path to the ``polegon`` binary built by ``tspaint install polegon``.
+
+    Returns
+    -------
+    str
+        The binary path under :func:`polegon_install_dir` (so it honours ``$TSPAINT_TOOLS_DIR``).
+        This is the build location only; the runtime default ``DEFAULT_POLEGON`` additionally
+        honours ``$TSPAINT_POLEGON``. tspaint calls the **bare** ``polegon`` C++ binary (not
+        upstream's ``polegon_master`` Python wrapper) and does the tskit<->text glue itself, exactly
+        as it calls the bare ``singer`` binary rather than ``singer_master``.
+    """
+    return os.path.join(polegon_install_dir(), "POLEGON", "POLEGON", "polegon")
+
+
+#: POLEGON binary: ``$TSPAINT_POLEGON`` if set, else the ``tspaint install polegon`` build location.
+DEFAULT_POLEGON = os.environ.get("TSPAINT_POLEGON") or polegon_binary_path()
 
 #: Raised when ``Ne`` is omitted: SINGER's binary requires ``-Ne`` (it has no auto-Ne — that lives
 #: only in the ``singer_master`` wrapper), so tspaint does not estimate one silently. The user picks
@@ -286,6 +318,200 @@ def _read_singer_arg(node_file, branch_file, mut_file=None):
     return tables.tree_sequence()
 
 
+def _polegon_root_branches(ts):
+    """Synthetic root branches (``parent = -1``) spanning each root's genomic extent.
+
+    Faithful port of POLEGON ``polegon_master.write_root_branches``: POLEGON's DAG loader expects
+    the branch table to carry a ``parent = -1`` row over each maximal genomic interval on which a
+    given node is the (single) root, so the root age is a free MCMC variable. Returns an
+    ``(n, 4)`` array of ``[left, right, -1, root]`` rows. Assumes one root per marginal tree
+    (SINGER ARGs are fully coalesced), matching upstream; a genuine forest would raise via
+    ``tree.root``.
+    """
+    tree = ts.first()
+    while tree.total_branch_length == 0:        # skip leading isolated/empty span
+        tree.next()
+    left = tree.interval[0]
+    root = tree.root
+    rows = []
+    for tree in ts.trees():
+        if tree.total_branch_length > 0 and tree.root != root:
+            right = tree.interval[0]
+            rows.append([left, right, -1, root])
+            left = tree.interval[0]
+            root = tree.root
+    rows.append([left, ts.sequence_length, -1, root])
+    return np.array(rows, dtype=float)
+
+
+def _write_polegon_tables(ts, node_file, branch_file, mut_file):
+    """Write POLEGON's plain-text node / branch / mutation tables for ``ts``.
+
+    Faithful port of POLEGON ``polegon_master`` ``write_arg`` + ``write_muts``. The format is the
+    same one SINGER emits and :func:`_read_singer_arg` reads back: node times (one per row, in node
+    order), branches ``[left, right, parent, child]`` plus the synthetic root branches, and
+    mutations ``[position, node, parent_node, derived_state]`` (root-node mutations skipped).
+    """
+    nodes = ts.tables.nodes
+    edges = ts.tables.edges
+    branch = np.column_stack([edges.left, edges.right,
+                              edges.parent.astype(float), edges.child.astype(float)])
+    branch = np.vstack([branch, _polegon_root_branches(ts)])
+    np.savetxt(node_file, np.asarray(nodes.time).reshape(-1, 1))
+    np.savetxt(branch_file, branch)
+
+    pos, lower, upper, derived = [], [], [], []
+    for tree in ts.trees():
+        for site in tree.sites():
+            for m in site.mutations:
+                if m.node != tree.root:                 # POLEGON drops root-edge mutations
+                    pos.append(site.position)
+                    lower.append(m.node)
+                    upper.append(tree.parent(m.node))
+                    derived.append(1)
+    np.savetxt(mut_file, np.column_stack([pos, lower, upper, derived]).astype(float))
+
+
+def _polegon_average_map_rate(mut_map):
+    """Length-weighted mean rate of a POLEGON mutation-rate map file (``start end rate`` per row)."""
+    m = np.loadtxt(mut_map)
+    if m.ndim == 1:
+        m = m.reshape(1, -1)
+    span = m[:, 1] - m[:, 0]
+    return float(np.sum(span * m[:, 2]) / np.sum(span))
+
+
+def _polegon_recalibrate(arg, *, mutation_rate=None, mut_map=None, num_samples=100, thin=10,
+                         scaling_rep=5, burn_in=100, max_step=10.0, seed=42, polegon_bin=None,
+                         workdir=None):
+    """Recalibrate a tree sequence's node ages with POLEGON (CLAUDE.md §6, §7.4).
+
+    POLEGON (Deng, 2025) re-estimates node ages on the **fixed topology** from the mutation clock
+    alone — no coalescent/demographic prior — under the DAG constraint ``max(child) < t < min(parent)``,
+    then applies its ARG-rescaling step. Only node **ages** change; topology and mutations are
+    preserved. This shells out to the bare ``polegon`` C++ binary (mirroring :func:`_run_singer`),
+    writing/reading the same plain-text tables :func:`_read_singer_arg` already handles.
+
+    Parameters
+    ----------
+    arg : tskit.TreeSequence
+        A tree sequence **with mapped mutations** and node times in generations (e.g. a SINGER
+        posterior sample).
+    mutation_rate : float, optional
+        Per-base per-generation mutation rate (POLEGON ``-m``). Required unless ``mut_map`` is given.
+    mut_map : str, optional
+        Path to a POLEGON mutation-rate map file (``-mutation_map``); overrides ``mutation_rate``.
+    num_samples, thin, scaling_rep, burn_in, max_step, seed
+        POLEGON MCMC controls (``-num_samples`` / ``-thin`` / ``-scaling_rep`` / ``-burn_in`` /
+        ``-max_step`` / ``-seed``). Defaults follow the POLEGON paper (100 / 10 / 5).
+    polegon_bin : str, optional
+        Path to the ``polegon`` binary (default :data:`DEFAULT_POLEGON` / ``$TSPAINT_POLEGON``).
+    workdir : str, optional
+        Parent directory for the scratch tables (a fresh subdir is made under it; default a tempdir).
+
+    Returns
+    -------
+    tskit.TreeSequence
+        ``arg`` with POLEGON-recalibrated node ages (unstamped — the caller re-stamps sample ids).
+
+    Raises
+    ------
+    FileNotFoundError
+        If the ``polegon`` binary is absent (run ``tspaint install polegon``).
+    ValueError
+        If ``arg`` carries no mutations, or neither ``mutation_rate`` nor ``mut_map`` is given.
+    RuntimeError
+        If the ``polegon`` binary exits nonzero.
+    """
+    if arg.num_mutations == 0:
+        raise ValueError("POLEGON needs mapped mutations to recalibrate node ages, but this tree "
+                         "sequence has none -- run singer(..., with_mutations=True) or paint with "
+                         "polegon=False.")
+    if mut_map is None and mutation_rate is None:
+        raise ValueError("POLEGON needs a mutation rate: pass mutation_rate=... (or mut_map=...).")
+    polegon_bin = polegon_bin or DEFAULT_POLEGON
+    if not os.path.exists(polegon_bin):
+        raise FileNotFoundError(
+            f"POLEGON binary not found at {polegon_bin} -- run `tspaint install polegon` (or set "
+            f"$TSPAINT_POLEGON). POLEGON re-calibrates SINGER node ages by default; pass "
+            f"polegon=False to io.singer(...) to skip it.")
+
+    tmp = tempfile.mkdtemp(prefix="tspaint_polegon_", dir=workdir)
+    prefix = os.path.join(tmp, "arg")
+    out = os.path.join(tmp, "arg_out")
+    _write_polegon_tables(arg, f"{prefix}_nodes.txt", f"{prefix}_branches.txt", f"{prefix}_muts.txt")
+
+    m = _polegon_average_map_rate(mut_map) if mut_map is not None else float(mutation_rate)
+    Ne = float(arg.diversity(mode="site")) / 2.0 / m       # matches polegon_master's Ne estimate
+    cmd = [polegon_bin,
+           "-Ne", repr(Ne), "-burn_in", str(int(burn_in)), "-num_samples", str(int(num_samples)),
+           "-thin", str(int(thin)), "-scaling_rep", str(int(scaling_rep)),
+           "-max_step", repr(float(max_step)), "-seed", str(int(seed)),
+           "-input", prefix, "-output", out]
+    cmd += ["-mutation_map", str(mut_map)] if mut_map is not None else ["-m", repr(m)]
+    res = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if res.returncode != 0:
+        raise RuntimeError(f"polegon exited {res.returncode}\n{(res.stderr or res.stdout)[-1500:]}")
+
+    # POLEGON rewrites only node ages (posterior-average, rescaled) to ``{prefix}_new_nodes.txt`` --
+    # one row per node in node order -- and leaves topology and mutations unchanged. Swap the
+    # node-time column on a copy of ``arg`` so EVERY other table (edges, sites, mutations,
+    # individuals, any stamped sample ids, provenance) is preserved byte-for-byte; only ages change.
+    import tskit
+    new_times = np.loadtxt(f"{prefix}_new_nodes.txt").astype(float).reshape(-1)
+    if new_times.shape[0] != arg.num_nodes:
+        raise RuntimeError(f"polegon wrote {new_times.shape[0]} node ages for {arg.num_nodes} nodes")
+    tables = arg.dump_tables()
+    nt = tables.nodes
+    nt.set_columns(flags=nt.flags, time=new_times, population=nt.population,
+                   individual=nt.individual, metadata=nt.metadata,
+                   metadata_offset=nt.metadata_offset)
+    # Recalibration changes the time axis, so any per-mutation times (e.g. from an msprime source)
+    # no longer match the new node ages; clear them to UNKNOWN (SINGER's own mutations already are).
+    mt = tables.mutations
+    if mt.num_rows:
+        mt.set_columns(site=mt.site, node=mt.node,
+                       time=np.full(mt.num_rows, tskit.UNKNOWN_TIME),
+                       derived_state=mt.derived_state, derived_state_offset=mt.derived_state_offset,
+                       parent=mt.parent, metadata=mt.metadata, metadata_offset=mt.metadata_offset)
+    tables.sort()
+    try:
+        return tables.tree_sequence()
+    except Exception as e:               # non-monotonic ages would violate time[parent] > time[child]
+        raise RuntimeError(f"polegon produced node ages tskit rejected: {e}") from e
+
+
+def polegon(arg, *, mutation_rate=None, mut_map=None, num_samples=100, thin=10, scaling_rep=5,
+            burn_in=100, max_step=10.0, seed=42, polegon_bin=None):
+    """Recalibrate a tree sequence's node ages with POLEGON (public wrapper of :func:`_polegon_recalibrate`).
+
+    This is the same node-age recalibration that :func:`singer` applies by default (``polegon=True``),
+    exposed for the cluster/GWF path (run it on each stitched member after ``merge-arg``) or for
+    manual use on any SINGER-style ARG with mapped mutations. Only node ages change; topology and
+    mutations are preserved.
+
+    Parameters
+    ----------
+    arg : tskit.TreeSequence
+        Tree sequence with mapped mutations (node times in generations).
+    mutation_rate : float, optional
+        Per-base per-generation mutation rate (required unless ``mut_map`` is given).
+    mut_map : str, optional
+        POLEGON mutation-rate map file, overriding ``mutation_rate``.
+    num_samples, thin, scaling_rep, burn_in, max_step, seed, polegon_bin
+        POLEGON controls; see :func:`_polegon_recalibrate` (paper defaults 100 / 10 / 5).
+
+    Returns
+    -------
+    tskit.TreeSequence
+        ``arg`` with POLEGON-recalibrated node ages. Every other table is preserved, so any sample
+        ids stamped on ``arg`` survive and :func:`tspaint.paint` still accepts string-keyed labels.
+    """
+    return _polegon_recalibrate(arg, mutation_rate=mutation_rate, mut_map=mut_map,
+                                num_samples=num_samples, thin=thin, scaling_rep=scaling_rep,
+                                burn_in=burn_in, max_step=max_step, seed=seed, polegon_bin=polegon_bin)
+
+
 def _write_singer_vcf(source, prefix, sequence_length=None):
     """Write the haploid VCF SINGER reads as ``prefix.vcf``; return the sequence length."""
     from .io_genotypes import source_kind, resolve_variants
@@ -397,7 +623,9 @@ def singer(source, *, ts=None, mcmc_step=None, mcmc_burnin=None,
            _polar=0.5, _ploidy=1, _seed=42, _penalty=None, _hmm_epsilon=None, _psmc_bins=None,
            _fast=False, _recomb_map=None, _mut_map=None,
            singer_args=None, workdir=None, singer_bin=None,
-           with_mutations=True, max_retries=50, sequence_length=None):
+           with_mutations=True, max_retries=50, sequence_length=None,
+           polegon=True, polegon_samples=100, polegon_thin=10, polegon_scaling=5,
+           polegon_burnin=100, polegon_seed=42, polegon_bin=None):
     """Sample posterior ARGs from genotypes via SINGER (CLAUDE.md §7.4).
 
     SINGER's MCMC samples ARGs from ``P(ARG | genotypes)``; the thinned post-burn-in
@@ -464,6 +692,19 @@ def singer(source, *, ts=None, mcmc_step=None, mcmc_burnin=None,
     sequence_length : float, optional
         Override the sequence length (SINGER ``-end``) for VCF / Zarr sources; defaults to the
         max variant position. Ignored for a ``ts`` source (its ``sequence_length`` is used).
+    polegon : bool, optional
+        Re-calibrate each posterior sample's node ages with POLEGON (Deng, 2025) **by default**
+        (``True``). POLEGON re-estimates node ages on the fixed topology from the mutation clock
+        alone — no coalescent prior — under the DAG constraint and an ARG-rescaling step, which
+        sharpens the node-age calibration tspaint's Q estimate depends on (CLAUDE.md §6). Only ages
+        change; topology and mutations are preserved. **Requires the ``polegon`` binary** (build it
+        once with ``tspaint install polegon``) — a missing binary raises ``FileNotFoundError``. Set
+        ``polegon=False`` to return SINGER's own node ages. Needs ``with_mutations=True`` (the
+        default) and a scalar ``_m``.
+    polegon_samples, polegon_thin, polegon_scaling, polegon_burnin, polegon_seed, polegon_bin
+        POLEGON MCMC controls forwarded to :func:`polegon` — ``-num_samples`` / ``-thin`` /
+        ``-scaling_rep`` / ``-burn_in`` / ``-seed`` and the binary path. Defaults follow the POLEGON
+        paper (100 / 10 / 5).
 
     Returns
     -------
@@ -495,6 +736,13 @@ def singer(source, *, ts=None, mcmc_step=None, mcmc_burnin=None,
     # columns), separate from the source's own diploidy used for id stamping.
     if _Ne is None:
         raise ValueError(_NE_REQUIRED)
+    if polegon:
+        if not with_mutations:
+            raise ValueError("singer(polegon=True) needs mutations to recalibrate node ages; pass "
+                             "with_mutations=True (the default) or polegon=False.")
+        if _m is None:
+            raise ValueError("singer(polegon=True) needs a scalar mutation rate _m=... (a SINGER "
+                             "-mut_map is not forwarded to POLEGON); pass _m=... or polegon=False.")
     source, names, in_ploidy, sidx = _source_sample_ids(source)
     tmp = workdir or tempfile.mkdtemp(prefix="tspaint_singer_")
     os.makedirs(tmp, exist_ok=True)
@@ -511,6 +759,11 @@ def singer(source, *, ts=None, mcmc_step=None, mcmc_burnin=None,
     for i in _select(_singer_indices(out), discard, keep):
         mf = f"{out}_muts_{i}.txt" if with_mutations else None
         arg = _read_singer_arg(f"{out}_nodes_{i}.txt", f"{out}_branches_{i}.txt", mf)
+        if polegon:                                    # POLEGON node-age recalibration (§6, §7.4)
+            arg = _polegon_recalibrate(arg, mutation_rate=_m, num_samples=polegon_samples,
+                                       thin=polegon_thin, scaling_rep=polegon_scaling,
+                                       burn_in=polegon_burnin, seed=polegon_seed,
+                                       polegon_bin=polegon_bin, workdir=tmp)
         samples.append(attach_sample_ids(arg, names, in_ploidy, sample_index=sidx))   # name-keyed labels
     if len(samples) == 1:
         return samples[0]
@@ -691,7 +944,9 @@ def singer_windowed(source, *, window_size, ts=None, mcmc_step=None, mcmc_burnin
                     _fast=False, _recomb_map=None, _mut_map=None,
                     singer_args=None, n_jobs=None,
                     sequence_length=None, skip_gaps=None, workdir=None, singer_bin=None,
-                    merge_arg_script=None, merge_python=None, log=None):
+                    merge_arg_script=None, merge_python=None, log=None,
+                    polegon=True, polegon_samples=100, polegon_thin=10, polegon_scaling=5,
+                    polegon_burnin=100, polegon_seed=42, polegon_bin=None):
     """Sample posterior ARGs for a long region on ONE machine: window SINGER, then stitch.
 
     The single-machine analogue of the per-window × per-member cluster workflow (``workflow.py``)
@@ -765,6 +1020,9 @@ def singer_windowed(source, *, window_size, ts=None, mcmc_step=None, mcmc_burnin
     n_raw, thin, discard, keep = _singer_sampling(ts, mcmc_step, mcmc_burnin, _n_samples, _thin)
     if _Ne is None:
         raise ValueError(_NE_REQUIRED)
+    if polegon and _m is None:                    # POLEGON recalibration needs a scalar clock (§7.4)
+        raise ValueError("singer_windowed(polegon=True) needs a scalar mutation rate _m=... (a "
+                         "SINGER -mut_map is not forwarded to POLEGON); pass _m=... or polegon=False.")
     # Resolve sample ids for stamping; keep separate from ``_ploidy`` (SINGER's -ploidy, see singer()).
     source, names, in_ploidy, sidx = _source_sample_ids(source)
     tmp = workdir or tempfile.mkdtemp(prefix="tspaint_singer_win_")
@@ -819,7 +1077,16 @@ def singer_windowed(source, *, window_size, ts=None, mcmc_step=None, mcmc_burnin
         return out
     with ThreadPoolExecutor(max_workers=n_jobs) as ex:
         paths = list(ex.map(_merge, members))
-    ensemble = [attach_sample_ids(tskit.load(p), names, in_ploidy, sample_index=sidx) for p in paths]
+
+    def _load(p):
+        arg = tskit.load(p)
+        if polegon:                                # POLEGON node-age recalibration per member (§7.4)
+            arg = _polegon_recalibrate(arg, mutation_rate=_m, num_samples=polegon_samples,
+                                       thin=polegon_thin, scaling_rep=polegon_scaling,
+                                       burn_in=polegon_burnin, seed=polegon_seed,
+                                       polegon_bin=polegon_bin, workdir=tmp)
+        return attach_sample_ids(arg, names, in_ploidy, sample_index=sidx)
+    ensemble = [_load(p) for p in paths]
     return ensemble[0] if len(ensemble) == 1 else ensemble
 
 

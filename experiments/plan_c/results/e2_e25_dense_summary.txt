@@ -1,0 +1,7 @@
+===== E2 / E2.5 baselines with 95% CI (over 6 runs) =====
+  true floor         : 0.028 ± 0.012
+  SINGER (naive)     : 0.029 ± 0.011
+  E2 surgery (blind) : 0.018 ± 0.007
+  E2.5 (lik-arrested): 0.023 ± 0.008
+  T_split=10000: true 0.040±0.007 | E2.5 0.031±0.004 | E2-blind 0.026±0.006
+  T_split=20000: true 0.015±0.003 | E2.5 0.015±0.003 | E2-blind 0.011±0.002

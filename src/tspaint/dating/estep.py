@@ -478,8 +478,9 @@ def rate_through_time_binned(ts, labels, edges, *, max_iter=8, Q0=None, estimate
     max_iter : int, optional
         Homogeneous :func:`tspaint.fit` iterations. Default ``8``.
     Q0 : (K, K) array_like, optional
-        Initial generator for the homogeneous fit. Default ``None`` — uses
-        ``make_generator_2state(1e-3, 1e-3)``.
+        Initial generator. Default ``None`` auto-scales a symmetric start to the tree-sequence
+        time axis so ``Q · t`` begins at O(1); a *fixed* rate saturates the CTMC on a deep
+        genealogy and washes the painting toward ``pi`` (CLAUDE.md §6).
     estimate_pi : bool, optional
         Whether the fit re-estimates ``π``. Default ``False`` — hold it fixed. ``π`` is a prior on
         the arbitrary GMRCA state, so holding it fixed is the robust default (CLAUDE.md §6,
@@ -495,9 +496,10 @@ def rate_through_time_binned(ts, labels, edges, *, max_iter=8, Q0=None, estimate
         ``jumps/dwell``), ``D``/``J`` (raw per-cell dwell/jumps), and the fitted ``Q``.
     """
     from ..em import fit, build_emissions
-    from ..model import make_generator_2state
 
-    Q0 = Q0 if Q0 is not None else make_generator_2state(1e-3, 1e-3)
+    # Q0=None => fit auto-scales Q to the node-age axis (CLAUDE.md §6: a fixed
+
+    # rate saturates on deep genealogies and washes the painting to pi).
     res = fit(ts, labels, Q0=Q0, max_iter=max_iter, estimate_pi=estimate_pi, soft_refs=soft_refs)
     emissions = build_emissions(ts, labels, res.w, res.pi)
     D, J = accumulate_time_binned(ts, res.Q, res.pi, emissions, edges)

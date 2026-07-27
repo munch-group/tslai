@@ -28,6 +28,7 @@ import gzip
 import os
 import re
 import subprocess
+import warnings
 import tempfile
 
 import numpy as np
@@ -383,7 +384,7 @@ def argweaver(source, *, ts=None, mcmc_step=None, mcmc_burnin=None,
               _N=None, _m=None, _r=None, _ntimes=20, _maxtime=200e3, _compress=1,
               _iters=None, _sample_step=None, _seed=None,
               argweaver_args=None, workdir=None, argweaver_bin=None, sequence_length=None,
-              names=None, log=None):
+              names=None, log=None, skip_unreadable=False):
     """Sample posterior ARGs from genotypes via ARGweaver (an alternative to :func:`singer`).
 
     Runs ARGweaver's ``arg-sample`` MCMC and returns its post-burn-in samples as tskit tree
@@ -484,12 +485,27 @@ def argweaver(source, *, ts=None, mcmc_step=None, mcmc_burnin=None,
                    argweaver_args=argweaver_args, argweaver_bin=argweaver_bin, log=log)
 
     kept = _select(_argweaver_indices(out), discard, keep)
-    samples = []
+    samples, skipped = [], 0
     for i in kept:
-        arg = read_argweaver_smc(_smc_path(out, i), orig_names=orig_names)
+        try:
+            arg = read_argweaver_smc(_smc_path(out, i), orig_names=orig_names)
+        except ValueError as e:
+            # Some ARGweaver .smc samples accumulate a cyclic (parent,child) edge set across their
+            # local trees that has no valid node-time ordering (see io_argweaver.read_argweaver_smc /
+            # install.py). Strict by default (raise); skip_unreadable drops just those samples.
+            if not skip_unreadable:
+                raise
+            skipped += 1
+            if log:
+                log(f"argweaver: skipping unreadable sample {i}: {e}")
+            continue
         samples.append(attach_sample_ids(arg, src_names, in_ploidy, sample_index=sidx))
+    if skipped:
+        warnings.warn(f"argweaver: skipped {skipped}/{len(kept)} unreadable (cyclic) SMC sample(s); "
+                      f"kept {len(samples)}.", RuntimeWarning, stacklevel=2)
     if not samples:
         raise RuntimeError(
             f"no post-burn-in ARGweaver samples (iters={iters}, sample_step={sample_step}, "
-            f"discarded={discard}, wanted={keep}); raise ts / _iters or lower mcmc_burnin")
+            f"discarded={discard}, wanted={keep}; {skipped} unreadable); raise ts / _iters or lower "
+            f"mcmc_burnin")
     return samples[0] if len(samples) == 1 else samples

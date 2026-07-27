@@ -116,6 +116,13 @@ ensemble = tspaint.io.singer(vcf, _Ne=Ne, _m=1.2e-8, _ratio=1.0,      # posterio
 painting = tspaint.paint(ensemble, labels)                            # mean posterior + uncertainty band
 ```
 
+Each returned sample's **node ages are re-calibrated with POLEGON** (Deng, 2025) **by default**
+(`polegon=True`) — a prior-free mutation-clock re-estimation on the fixed topology that sharpens the
+branch-length calibration tspaint's `Q` depends on (only ages change; topology and mutations are
+preserved). Build the binary once with `tspaint install polegon` (a missing binary is a hard error);
+pass `polegon=False` to keep SINGER's own ages. `tspaint.io.polegon(arg, mutation_rate=…)` and
+`tspaint trees polegon` expose the same step for a stitched cluster/GWF member.
+
 Posterior sampling for **both** `io.singer` and `io.argweaver` is controlled by three unified knobs:
 `ts` (tree sequences returned; default 20), `mcmc_step` (MCMC iterations between saved samples; default
 50) and `mcmc_burnin` (burn-in iterations; default 200). The chain runs `ts*mcmc_step + mcmc_burnin`

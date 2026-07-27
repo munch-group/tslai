@@ -12,11 +12,17 @@ from __future__ import annotations
 from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import reduce
+import warnings
 
 import numpy as np
 
 from .accumulate import accumulate_sufficient_statistics
 from .model import make_generator_symmetric, tip_emission, query_emission, MaskedEmissions
+
+#: ``Q x mean(node age)`` above which a fixed ``Q0`` is treated as saturating (``fit`` warns).
+#: The CTMC has effectively mixed by ``Q t ~ 10`` (2-state: ``exp(-2 Q t) ~ 2e-9``), so the E-step
+#: can no longer tell the endpoint states apart; ``Q t ~ 1`` is the informative regime.
+_QT_SATURATED = 10.0
 
 __all__ = ["m_step_Q", "m_step_pi", "m_step_w", "fit", "FitResult", "build_emissions"]
 
@@ -286,6 +292,21 @@ def fit(ts, labels, *, K=2, Q0=None, pi0=None, max_iter=200, tol=1e-7,
         mask = {node: spans for k, spans in mask.items() for node in resolve_nodes(ts_list[0], k)}
     if Q0 is not None:
         Q = np.array(Q0, float)
+        # A FIXED generator is NOT scaled to the node-age axis, so on a deep genealogy ``Q * t`` can
+        # be >> 1: expm(Q t) -> stationary, the E-step carries almost no information, EM freezes at
+        # Q0 and the painting washes to ``pi``. This fails SILENTLY and, perversely, hurts the *best*
+        # ARG most (its branches are correctly the deepest) — measured: a 1e-3 rate on a 5e4-
+        # generation split made the TRUE ARG score *below* an inferred one. See CLAUDE.md §6.
+        ages = np.concatenate([np.asarray(t.tables.nodes.time, float) for t in ts_list])
+        ages = ages[ages > 0]
+        if ages.size:
+            qt = float(np.max(np.abs(np.diag(Q))) * np.mean(ages))
+            if qt > _QT_SATURATED:
+                warnings.warn(
+                    f"Q0 x mean(node age) = {qt:.3g} >> 1: the ancestry CTMC saturates on this time "
+                    f"axis, so the E-step is uninformative and the painting will wash toward pi. "
+                    f"Pass Q0=None to auto-scale the generator to the node-age axis (recommended), "
+                    f"or divide Q0 by ~{qt:.3g}.", RuntimeWarning, stacklevel=2)
     else:
         # Scale the initial generator to the tree-sequence TIME axis so ``Q0 * t`` starts at O(1) —
         # an informative E-step — regardless of the absolute node-age scale. A fixed rate washes out
