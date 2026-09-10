@@ -29,6 +29,21 @@
 >    or weights** (blocked); AncestralPaths is a multi-day legacy-TF port; **neither is calibrated**
 >    (confirms §14). Recommendation there matches §2/§4 here — **run tspaint on THEIR published benchmark
 >    via `io_relate`, not their code on ours** — and clears the `[verify-DOI]` flag (§14).
+> 4. **GhostBuster benchmarking is scoped and GO (`plans/HEADTOHEAD_ghostbuster.md`)** — public GPL-3.0
+>    code (`MyersGroup/GhostBuster`, Loya-first not "Myers & Speidel"), a same-ARG runner already built
+>    (`benchmark/ghostbuster.py`), and their R²/AUPRC/ECE scoring scripts committed → a clean live
+>    head-to-head. **But the research contests two claims and SHARPENS this plan's own framing:** (a) §1.1
+>    is right that *nobody propagates genealogical uncertainty*, but be precise — **GhostBuster ships ECE +
+>    expected-R² + block-bootstrap SEs**, so "calibrated + uncertainty" broadly is NOT our edge; the edge is
+>    specifically **ARG-posterior (between-genealogy) marginalisation** (SINGER ensemble) vs their single
+>    Relate point estimate, which their own >2500-generation caveat concedes is a bias source. (b) §1.4's
+>    "we discard nothing" ladder must note **GhostBuster's node-persistence step addresses the SAME
+>    double-counting concern as §3.3's edge span-weighting** (different mechanism: correlation-thresholded
+>    node identity + coalescence-times-only vs `--compress` edges + full Felsenstein pruning) — so §3.3's
+>    "appears nowhere" is retired for the specific *generative-CTMC + whole-tree pruning + edge-span*
+>    combination. The **thinning ladder (§2.3)** is what makes that distinction a measured claim, not an
+>    assertion. Net: the GhostBuster benchmark's job is (i) the R² contest, (ii) the thinning ladder, (iii)
+>    the SINGER-ensemble differentiator — not the old "we're calibrated, they're not."
 
 ---
 
